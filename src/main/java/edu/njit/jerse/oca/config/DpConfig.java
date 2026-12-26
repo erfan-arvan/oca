@@ -6,7 +6,9 @@ import java.nio.file.Path;
 import java.util.EnumSet;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
+import java.util.function.Function;
 import org.checkerframework.checker.nullness.qual.NonNull;
 import org.checkerframework.checker.nullness.qual.Nullable;
 
@@ -65,7 +67,9 @@ public final class DpConfig {
   private final Set<String> scanIncludes;
 
   private final String llmProvider; // openai | local
-  private final String llmLocalBackend; // ollama | hf | vllm
+  private final LlmSettings llmSettings;
+  private final @Nullable String llmLocalApiKey;
+  private final int llmMaxRetries;
   private final String llmLocalUrl;
   private final String llmLocalModel;
 
@@ -115,7 +119,9 @@ public final class DpConfig {
       Set<String> scanIncludes,
       String promptStrategy,
       String llmProvider,
-      String llmLocalBackend,
+      LlmSettings llmSettings,
+      @Nullable String llmLocalApiKey,
+      int llmMaxRetries,
       String llmLocalUrl,
       String llmLocalModel,
       boolean enableTestFilter,
@@ -156,7 +162,9 @@ public final class DpConfig {
     this.scanIncludes = scanIncludes;
     this.promptStrategy = promptStrategy;
     this.llmProvider = llmProvider;
-    this.llmLocalBackend = llmLocalBackend;
+    this.llmSettings = llmSettings;
+    this.llmLocalApiKey = llmLocalApiKey;
+    this.llmMaxRetries = llmMaxRetries;
     this.llmLocalUrl = llmLocalUrl;
     this.llmLocalModel = llmLocalModel;
     this.enableTestFilter = enableTestFilter;
@@ -295,8 +303,21 @@ public final class DpConfig {
     return llmProvider;
   }
 
-  public String llmLocalBackend() {
-    return llmLocalBackend;
+  /** model, protocol, and sampling settings of the selected provider */
+  public LlmSettings llmSettings() {
+    return llmSettings;
+  }
+
+  /** bearer token for the local provider's server, or null if it needs none; never printed */
+  public @Nullable String llmLocalApiKey() {
+    return llmLocalApiKey;
+  }
+
+  /**
+   * how many times a request to the local provider's server is retried after a temporary failure
+   */
+  public int llmMaxRetries() {
+    return llmMaxRetries;
   }
 
   public String llmLocalUrl() {
@@ -588,8 +609,6 @@ public final class DpConfig {
             "http://localhost:11434");
 
     llmProvider = llmProvider.toLowerCase(Locale.ROOT);
-    llmLocalBackend = llmLocalBackend.toLowerCase(Locale.ROOT);
-
     if (!llmProvider.equalsIgnoreCase("openai") && !llmProvider.equals("local")) {
       throw new IllegalArgumentException("Invalid DP_LLM_PROVIDER: " + llmProvider);
     }
@@ -600,6 +619,27 @@ public final class DpConfig {
             "DP_LLM_LOCAL_MODEL must be set when DP_LLM_PROVIDER=local");
       }
     }
+
+    LlmSettings llmSettings =
+        new LlmSettings(
+            llmProvider,
+            LlmSettings.Backend.parse(llmLocalBackend),
+            (llmProvider.equals("local") ? llmLocalModel : openaiModel).trim(),
+            LlmSettings.ResponseFormat.parse(
+                Objects.requireNonNullElse(
+                    getSetting("dp.llmResponseFormat", "DP_LLM_RESPONSE_FORMAT", env, file),
+                    "json_schema")),
+            getNumber("dp.llmTemperature", "DP_LLM_TEMPERATURE", Double::valueOf, env, file),
+            getNumber("dp.llmTopP", "DP_LLM_TOP_P", Double::valueOf, env, file),
+            getNumber("dp.llmSeed", "DP_LLM_SEED", Long::valueOf, env, file),
+            getNumber("dp.llmMaxTokens", "DP_LLM_MAX_TOKENS", Long::valueOf, env, file),
+            getNumber("dp.llmNumCtx", "DP_LLM_NUM_CTX", Long::valueOf, env, file),
+            getSetting("dp.llmExtraBody", "DP_LLM_EXTRA_BODY", env, file));
+
+    // Environment only: system properties are visible to other users in the process list.
+    String llmLocalApiKey = env.get("DP_LLM_LOCAL_API_KEY");
+
+    int llmMaxRetries = Math.max(0, getInt("dp.llmMaxRetries", "DP_LLM_MAX_RETRIES", 3, env, file));
 
     boolean enableTestFilter = getBool("dp.testFilter", "DP_TEST_FILTER", false, env, file);
 
@@ -667,7 +707,9 @@ public final class DpConfig {
         scanIncludes,
         promptStrategy,
         llmProvider,
-        llmLocalBackend,
+        llmSettings,
+        llmLocalApiKey,
+        llmMaxRetries,
         llmLocalUrl,
         llmLocalModel,
         enableTestFilter,
@@ -758,6 +800,31 @@ public final class DpConfig {
       return Integer.parseInt(v.trim());
     } catch (NumberFormatException e) {
       return def;
+    }
+  }
+
+  /** Returns the value of a setting, or null if it is not set or blank. */
+  private static @Nullable String getSetting(
+      String sysKey, String envKey, Map<String, String> env, Map<String, String> file) {
+    return firstNonBlankNullable(file.get(sysKey), System.getProperty(sysKey), env.get(envKey));
+  }
+
+  /**
+   * Returns the value of a numeric setting, or null if it is not set. An invalid value is an error
+   * rather than ignored, because it would silently change an experiment.
+   */
+  private static <T extends Number> @Nullable T getNumber(
+      String sysKey,
+      String envKey,
+      Function<String, T> parser,
+      Map<String, String> env,
+      Map<String, String> file) {
+    String value = getSetting(sysKey, envKey, env, file);
+    if (value == null) return null;
+    try {
+      return parser.apply(value.trim());
+    } catch (NumberFormatException e) {
+      throw new IllegalArgumentException("Invalid " + envKey + ": '" + value + "'", e);
     }
   }
 
@@ -877,7 +944,8 @@ public final class DpConfig {
     System.out.println("scanIncludes = " + scanIncludes);
 
     System.out.println("llmProvider = " + llmProvider);
-    System.out.println("llmLocalBackend = " + llmLocalBackend);
+    System.out.println("llmSettings = " + llmSettings.asMap());
+    System.out.println("llmMaxRetries = " + llmMaxRetries);
     System.out.println("llmLocalUrl = " + llmLocalUrl);
     System.out.println("llmLocalModel = " + llmLocalModel);
 

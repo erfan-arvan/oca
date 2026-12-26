@@ -59,6 +59,7 @@ public class FakeLlmPipelineTest {
     set("dp.llmProvider", "local");
     set("dp.llmLocalModel", "fake");
     set("dp.llmLocalUrl", "http://127.0.0.1:" + server.getAddress().getPort());
+    set("dp.llmMaxRetries", "0");
     set("dp.disableRealLlm", "false");
     set("dp.llmCassettes", tmp.resolve("cassettes").toString());
     set("dp.contexts", "METHOD_BODY,SCOPE");

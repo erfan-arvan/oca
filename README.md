@@ -19,7 +19,7 @@ Your original sources are never modified.
 - **JDK 17+** with `javac` and `java`. If `JAVA_HOME` is set, those tools are taken from `$JAVA_HOME/bin`; otherwise from `PATH`.
   The Gradle build uses a Java 17 toolchain (override with `DP_JAVA_VERSION`).
 - For real LLM calls: an OpenAI API key in `OPENAI_API_KEY` and network access to the OpenAI API.
-  Not needed when replaying recorded responses (cassettes) or in a dry run. A local, Ollama-compatible model can be used instead (see [LLM backends](#llm-backends)).
+  Not needed when replaying recorded responses (cassettes) or in a dry run. A local or other OpenAI-compatible model can be used instead (see [LLM backends](#llm-backends)).
 
 ---
 
@@ -179,9 +179,43 @@ Rules (`<RULE>` / `<Rule>`):
   Each prompt is looked up by a hash of its exact system and user text. A recorded response is replayed; otherwise the LLM is called and the response is recorded.
   Add `DP_DISABLE_REAL_LLM=1` to replay only: then no API key is needed, and points without a recorded response get no candidates.
   Any change to a prompt (strategy, contexts, `maxK`, source text) changes its key.
-- **Local model.** `DP_LLM_PROVIDER=local`, `DP_LLM_LOCAL_MODEL` (default `qwen2.5:7b`), `DP_LLM_LOCAL_URL` (default `http://localhost:11434`).
-  Requests go to an Ollama-compatible `<url>/api/generate` endpoint, with `DP_LLM_REQ_TIMEOUT_SEC` (default 45) per request.
-  `DP_LLM_LOCAL_BACKEND` is accepted but does not currently change the protocol.
+- **Other servers.** Set `DP_LLM_PROVIDER=local` and choose the protocol with `DP_LLM_LOCAL_BACKEND`:
+  - `ollama` (default): requests go to `<DP_LLM_LOCAL_URL>/api/generate`.
+  - `openai` (or `vllm`): requests go to `<DP_LLM_LOCAL_URL>/chat/completions`, so the URL includes the version, e.g. `https://host/v1`. This works with vLLM and other OpenAI-compatible servers.
+
+For example, with the hosted models of the National Research Platform (NRP):
+
+```bash
+export DP_LLM_PROVIDER=local
+export DP_LLM_LOCAL_BACKEND=openai
+export DP_LLM_LOCAL_URL=https://ellm.nrp-nautilus.io/v1
+export DP_LLM_LOCAL_API_KEY=<your NRP token>
+export DP_LLM_LOCAL_MODEL=<model name>
+export DP_LLM_TEMPERATURE=1.0 DP_LLM_TOP_P=1.0 DP_LLM_SEED=1 DP_LLM_MAX_TOKENS=8000
+export DP_LLM_REQ_TIMEOUT_SEC=300 DP_LLM_TOTAL_TIMEOUT_SEC=0 DP_THREADS=4
+```
+
+List the available model names with:
+
+```bash
+curl -H "Authorization: Bearer $DP_LLM_LOCAL_API_KEY" https://ellm.nrp-nautilus.io/v1/models
+```
+
+Settings for the model:
+
+| Environment variable | System property | Default | Meaning |
+|---|---|---|---|
+| `DP_LLM_LOCAL_MODEL` | `dp.llmLocalModel` | `qwen2.5:7b` | Model name, as the server knows it. |
+| `DP_LLM_LOCAL_URL` | `dp.llmLocalUrl` | `http://localhost:11434` | Server address. |
+| `DP_LLM_LOCAL_API_KEY` | — | — | Bearer token, if the server needs one. It is never printed. |
+| `DP_LLM_TEMPERATURE`, `DP_LLM_TOP_P`, `DP_LLM_SEED`, `DP_LLM_MAX_TOKENS` | `dp.llmTemperature`, `dp.llmTopP`, `dp.llmSeed`, `dp.llmMaxTokens` | server default | Sampling settings. They also apply to the OpenAI provider. A seed makes answers repeatable only as far as the server supports it. Set a token limit: some models otherwise generate until the request times out. It includes reasoning tokens. |
+| `DP_LLM_NUM_CTX` | `dp.llmNumCtx` | server default | Ollama only: context window in tokens. Longer prompts are cut off by the server. |
+| `DP_LLM_RESPONSE_FORMAT` | `dp.llmResponseFormat` | `json_schema` | Constraint on the answer: `json_schema`, `json_object`, or `none`. Use a weaker one if the server rejects the schema. Answers that wrap the JSON in a code fence or other text are accepted. |
+| `DP_LLM_EXTRA_BODY` | `dp.llmExtraBody` | — | JSON object with further request fields, e.g. `{"chat_template_kwargs": {"enable_thinking": false}}`. |
+| `DP_LLM_REQ_TIMEOUT_SEC` | `dp.llmPerReqTimeoutSec` | `45` | Time limit of each attempt (not used by the OpenAI provider). |
+| `DP_LLM_MAX_RETRIES` | `dp.llmMaxRetries` | `3` | Further attempts after a timeout, a connection problem, or HTTP 408, 429 or 5xx (not used by the OpenAI provider). |
+
+The config summary shows the settings in use as `llmSettings`; a setting that is missing there is left to the server.
 
 ### Dry run (token and cost estimate)
 

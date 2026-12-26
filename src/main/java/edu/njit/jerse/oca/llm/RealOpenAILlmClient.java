@@ -7,6 +7,7 @@ import com.openai.models.ChatModel;
 import com.openai.models.chat.completions.ChatCompletionCreateParams;
 import com.openai.models.chat.completions.StructuredChatCompletion;
 import com.openai.models.chat.completions.StructuredChatCompletionCreateParams;
+import edu.njit.jerse.oca.config.LlmSettings;
 import java.io.IOException;
 import java.util.List;
 import java.util.Objects;
@@ -29,15 +30,18 @@ import java.util.stream.Collectors;
 public final class RealOpenAILlmClient implements LlmClient {
   private final OpenAIClient client;
   private final ChatModel model;
+  private final LlmSettings settings;
 
   /**
    * Creates a new OpenAI-based LLM client using environment credentials.
    *
    * @param model the chat model (e.g., {@code ChatModel.GPT_4O}) to use for completions
+   * @param settings sampling settings
    */
-  public RealOpenAILlmClient(ChatModel model) {
+  public RealOpenAILlmClient(ChatModel model, LlmSettings settings) {
     this.client = OpenAIOkHttpClient.fromEnv();
     this.model = Objects.requireNonNull(model);
+    this.settings = Objects.requireNonNull(settings);
   }
 
   /**
@@ -52,9 +56,14 @@ public final class RealOpenAILlmClient implements LlmClient {
   @Override
   public List<LlmInvariantGenerator.InvariantsOut.Item> complete(String system, String user)
       throws IOException {
+    ChatCompletionCreateParams.Builder request = ChatCompletionCreateParams.builder().model(model);
+    if (settings.temperature() != null) request.temperature(settings.temperature());
+    if (settings.topP() != null) request.topP(settings.topP());
+    if (settings.seed() != null) request.seed(settings.seed());
+    if (settings.maxTokens() != null) request.maxCompletionTokens(settings.maxTokens());
+
     StructuredChatCompletionCreateParams<LlmInvariantGenerator.InvariantsOut> params =
-        ChatCompletionCreateParams.builder()
-            .model(model)
+        request
             .responseFormat(
                 LlmInvariantGenerator.InvariantsOut.class, JsonSchemaLocalValidation.YES)
             .addSystemMessage(system)

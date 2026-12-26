@@ -371,7 +371,7 @@ public final class LlmInvariantGenerator {
       if (config.debug()) {
         System.out.println(
             "[DP-LLM] Using LOCAL backend: "
-                + config.llmLocalBackend()
+                + config.llmSettings().backend()
                 + " @ "
                 + config.llmLocalUrl());
       }
@@ -390,7 +390,7 @@ public final class LlmInvariantGenerator {
       System.out.println("[DP-LLM] Using model: " + model);
     }
 
-    return new RealOpenAILlmClient(model);
+    return new RealOpenAILlmClient(model, config.llmSettings());
   }
 
   private static LlmClient buildLlmFromEnv(DpConfig config, ChatModel model) {
