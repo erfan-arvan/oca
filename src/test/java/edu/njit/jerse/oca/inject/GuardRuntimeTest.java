@@ -84,6 +84,20 @@ public class GuardRuntimeTest {
     assertEquals(java.util.Set.of(wrong, right), LogParser.readExecutedIdsFromShm(shm));
   }
 
+  // ---- Nested evaluation ----
+
+  @Test
+  public void invariantReachedOnlyDuringNestedEvaluationIsNotExecuted() throws Exception {
+    UUID outer = UUID.randomUUID();
+    UUID inner = UUID.randomUUID();
+    instrumentChecker(entry(outer, "accepts(n)"), entry(inner, "n < 0", "accepts(int):boolean"));
+
+    run(shm, "1");
+
+    assertEquals(java.util.Set.of(outer), LogParser.readExecutedIdsFromShm(shm));
+    assertEquals(java.util.Set.of(), LogParser.readFalsifiedIdsFromShm(shm));
+  }
+
   // ---- helpers ----
 
   private static InvariantRecord entry(UUID id, String expr) {

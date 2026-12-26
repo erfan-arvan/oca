@@ -227,6 +227,7 @@ The JSON schema sent with each request (structured output) is not counted.
    - In external mode, a build failure without `javac`-style errors (e.g. a build step that *runs* instrumented code) cannot be attributed to a candidate and aborts the run.
 6. **Run** your main class, or in external mode your runner script.
    - A guard is evaluated each time it is reached, until it is falsified for the first time.
+   - A guard reached while the same thread is evaluating another guard is not evaluated, and does not count as executed.
    - A guard whose expression evaluates to `false`, **or throws**, is recorded as falsified.
    - Exceptions are caught inside the guard, so a throwing invariant does not crash the program. An expression with side effects (e.g. one that calls a mutating method) can still change the program's behavior.
 7. **Report.** Each candidate gets a verdict:
