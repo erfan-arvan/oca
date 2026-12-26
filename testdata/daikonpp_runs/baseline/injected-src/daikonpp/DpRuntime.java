@@ -11,7 +11,8 @@ public final class DpRuntime {
     public static final java.util.Set<String> SEEN_FAIL =
         java.util.Collections.newSetFromMap(
             new ConcurrentHashMap<String, Boolean>());
-    public static final java.util.Set<String> SEEN_AT_START;
+    public static final java.util.Map<String, String> FAIL_EVENTS =
+        new ConcurrentHashMap<String, String>();
     public static final ThreadLocal<AtomicBoolean> GUARD =
         new ThreadLocal<AtomicBoolean>() {
             protected AtomicBoolean initialValue() {
@@ -67,10 +68,13 @@ public final class DpRuntime {
                 } finally {
                     failS.close();
                 }
-            } catch (Exception ignored) {}
+            } catch (Exception e) {
+                exDir = null;
+                failDir = null;
+                currentDir = null;
+                System.err.println("[DP] Cannot use DP_SHM_DIR " + shmBase + ": " + e);
+            }
         }
-        SEEN_AT_START = java.util.Collections.unmodifiableSet(
-            new java.util.HashSet<String>(SEEN));
         Runtime.getRuntime().addShutdownHook(new Thread(new Runnable() {
             public void run() {
                 try {
@@ -83,6 +87,9 @@ public final class DpRuntime {
                     final StringBuilder sb = new StringBuilder();
                     for (String k : SEEN) {
                         sb.append("INV_EXD:").append(k).append('\n');
+                    }
+                    for (String json : FAIL_EVENTS.values()) {
+                        sb.append(json).append('\n');
                     }
                     if (SHM_FAIL_DIR != null) {
                         try {
@@ -155,19 +162,25 @@ public final class DpRuntime {
     public static void markCurrent(String uuid) {
         if (SHM_CURRENT_DIR != null) {
             try {
-                java.nio.file.Files.createFile(SHM_CURRENT_DIR.resolve(uuid));
+                java.nio.file.Files.write(SHM_CURRENT_DIR.resolve(uuid),
+                    uuid.getBytes(java.nio.charset.StandardCharsets.UTF_8));
             } catch (Exception __ignore) {}
         }
     }
     public static void clearCurrent(String uuid) {
         if (SHM_CURRENT_DIR != null) {
             try {
-                java.nio.file.Files.deleteIfExists(SHM_CURRENT_DIR.resolve(uuid));
+                java.nio.file.Files.move(SHM_CURRENT_DIR.resolve(uuid),
+                    SHM_CURRENT_DIR.resolveSibling("last"),
+                    java.nio.file.StandardCopyOption.ATOMIC_MOVE);
             } catch (Exception __ignore) {}
         }
     }
     public static void recordFailed(String uuid, String json) {
-        if (SEEN_FAIL.add(uuid) && SHM_FAIL_DIR != null) {
+        if (!SEEN_FAIL.add(uuid)) return;
+        json = json.replace('\n', ' ').replace('\r', ' ');
+        FAIL_EVENTS.put(uuid, json);
+        if (SHM_FAIL_DIR != null) {
             try {
                 java.nio.file.Files.write(
                     SHM_FAIL_DIR.resolve(uuid + ".json"),

@@ -7,20 +7,20 @@ public class Main {
       ;
       try {
           String __dp_id = "4f688a30-85d4-4042-a504-a84f59a1dc38";
-          if (!daikonpp.DpRuntime.DISABLED.contains(__dp_id) && !daikonpp.DpRuntime.SEEN_AT_START.contains(__dp_id) && !daikonpp.DpRuntime.SEEN_FAIL.contains(__dp_id)) {
-              daikonpp.DpRuntime.recordExecuted(__dp_id);
-              daikonpp.DpRuntime.markCurrent(__dp_id);
+          if (!daikonpp.DpRuntime.DISABLED.contains(__dp_id) && !daikonpp.DpRuntime.SEEN_FAIL.contains(__dp_id)) {
               boolean __dp_ok = true;
               if (daikonpp.DpRuntime.GUARD.get().compareAndSet(false, true)) {
                   try {
+                      daikonpp.DpRuntime.recordExecuted(__dp_id);
+                      daikonpp.DpRuntime.markCurrent(__dp_id);
                       __dp_ok = (args != null);
                   } catch (Throwable __t) {
                       __dp_ok = false;
                   } finally {
+                      daikonpp.DpRuntime.clearCurrent(__dp_id);
                       daikonpp.DpRuntime.GUARD.get().set(false);
                   }
               }
-              daikonpp.DpRuntime.clearCurrent(__dp_id);
               if (!__dp_ok) {
                   String __json = "{\"type\":\"INV_FAIL\"," + "\"id\":\"4f688a30-85d4-4042-a504-a84f59a1dc38\"," + "\"element\":\"sample.Main#main(String[]):void\"," + "\"file\":\"sample/Main.java\"," + "\"expr\":\"args != null\"," + "\"phase\":\"ENTRY\"}";
                   daikonpp.DpRuntime.recordFailed(__dp_id, __json);
@@ -38,20 +38,20 @@ public class Main {
       ;
       try {
           String __dp_id = "06eca5a1-52a2-4d1c-a739-1914d630ed25";
-          if (!daikonpp.DpRuntime.DISABLED.contains(__dp_id) && !daikonpp.DpRuntime.SEEN_AT_START.contains(__dp_id) && !daikonpp.DpRuntime.SEEN_FAIL.contains(__dp_id)) {
-              daikonpp.DpRuntime.recordExecuted(__dp_id);
-              daikonpp.DpRuntime.markCurrent(__dp_id);
+          if (!daikonpp.DpRuntime.DISABLED.contains(__dp_id) && !daikonpp.DpRuntime.SEEN_FAIL.contains(__dp_id)) {
               boolean __dp_ok = true;
               if (daikonpp.DpRuntime.GUARD.get().compareAndSet(false, true)) {
                   try {
+                      daikonpp.DpRuntime.recordExecuted(__dp_id);
+                      daikonpp.DpRuntime.markCurrent(__dp_id);
                       __dp_ok = (args.length >= 0);
                   } catch (Throwable __t) {
                       __dp_ok = false;
                   } finally {
+                      daikonpp.DpRuntime.clearCurrent(__dp_id);
                       daikonpp.DpRuntime.GUARD.get().set(false);
                   }
               }
-              daikonpp.DpRuntime.clearCurrent(__dp_id);
               if (!__dp_ok) {
                   String __json = "{\"type\":\"INV_FAIL\"," + "\"id\":\"06eca5a1-52a2-4d1c-a739-1914d630ed25\"," + "\"element\":\"sample.Main#main(String[]):void\"," + "\"file\":\"sample/Main.java\"," + "\"expr\":\"args.length >= 0\"," + "\"phase\":\"ENTRY\"}";
                   daikonpp.DpRuntime.recordFailed(__dp_id, __json);
@@ -78,20 +78,20 @@ public class Main {
         ;
         try {
             String __dp_id = "2dce125c-4649-4d31-ae43-8341f79536d3";
-            if (!daikonpp.DpRuntime.DISABLED.contains(__dp_id) && !daikonpp.DpRuntime.SEEN_AT_START.contains(__dp_id) && !daikonpp.DpRuntime.SEEN_FAIL.contains(__dp_id)) {
-                daikonpp.DpRuntime.recordExecuted(__dp_id);
-                daikonpp.DpRuntime.markCurrent(__dp_id);
+            if (!daikonpp.DpRuntime.DISABLED.contains(__dp_id) && !daikonpp.DpRuntime.SEEN_FAIL.contains(__dp_id)) {
                 boolean __dp_ok = true;
                 if (daikonpp.DpRuntime.GUARD.get().compareAndSet(false, true)) {
                     try {
+                        daikonpp.DpRuntime.recordExecuted(__dp_id);
+                        daikonpp.DpRuntime.markCurrent(__dp_id);
                         __dp_ok = (args != null);
                     } catch (Throwable __t) {
                         __dp_ok = false;
                     } finally {
+                        daikonpp.DpRuntime.clearCurrent(__dp_id);
                         daikonpp.DpRuntime.GUARD.get().set(false);
                     }
                 }
-                daikonpp.DpRuntime.clearCurrent(__dp_id);
                 if (!__dp_ok) {
                     String __json = "{\"type\":\"INV_FAIL\"," + "\"id\":\"2dce125c-4649-4d31-ae43-8341f79536d3\"," + "\"element\":\"sample.Main#main(String[]):void\"," + "\"file\":\"sample/Main.java\"," + "\"expr\":\"args != null\"," + "\"phase\":\"EXIT\"}";
                     daikonpp.DpRuntime.recordFailed(__dp_id, __json);
@@ -109,20 +109,20 @@ public class Main {
         ;
         try {
             String __dp_id = "792b430a-ca45-4102-b456-c92dbf605892";
-            if (!daikonpp.DpRuntime.DISABLED.contains(__dp_id) && !daikonpp.DpRuntime.SEEN_AT_START.contains(__dp_id) && !daikonpp.DpRuntime.SEEN_FAIL.contains(__dp_id)) {
-                daikonpp.DpRuntime.recordExecuted(__dp_id);
-                daikonpp.DpRuntime.markCurrent(__dp_id);
+            if (!daikonpp.DpRuntime.DISABLED.contains(__dp_id) && !daikonpp.DpRuntime.SEEN_FAIL.contains(__dp_id)) {
                 boolean __dp_ok = true;
                 if (daikonpp.DpRuntime.GUARD.get().compareAndSet(false, true)) {
                     try {
+                        daikonpp.DpRuntime.recordExecuted(__dp_id);
+                        daikonpp.DpRuntime.markCurrent(__dp_id);
                         __dp_ok = (args.length >= 0);
                     } catch (Throwable __t) {
                         __dp_ok = false;
                     } finally {
+                        daikonpp.DpRuntime.clearCurrent(__dp_id);
                         daikonpp.DpRuntime.GUARD.get().set(false);
                     }
                 }
-                daikonpp.DpRuntime.clearCurrent(__dp_id);
                 if (!__dp_ok) {
                     String __json = "{\"type\":\"INV_FAIL\"," + "\"id\":\"792b430a-ca45-4102-b456-c92dbf605892\"," + "\"element\":\"sample.Main#main(String[]):void\"," + "\"file\":\"sample/Main.java\"," + "\"expr\":\"args.length >= 0\"," + "\"phase\":\"EXIT\"}";
                     daikonpp.DpRuntime.recordFailed(__dp_id, __json);

@@ -9,20 +9,20 @@ public class MathUtils {
       ;
       try {
           String __dp_id = "d64ce820-c1e1-41ee-89b6-c0cdfa402334";
-          if (!daikonpp.DpRuntime.DISABLED.contains(__dp_id) && !daikonpp.DpRuntime.SEEN_AT_START.contains(__dp_id) && !daikonpp.DpRuntime.SEEN_FAIL.contains(__dp_id)) {
-              daikonpp.DpRuntime.recordExecuted(__dp_id);
-              daikonpp.DpRuntime.markCurrent(__dp_id);
+          if (!daikonpp.DpRuntime.DISABLED.contains(__dp_id) && !daikonpp.DpRuntime.SEEN_FAIL.contains(__dp_id)) {
               boolean __dp_ok = true;
               if (daikonpp.DpRuntime.GUARD.get().compareAndSet(false, true)) {
                   try {
+                      daikonpp.DpRuntime.recordExecuted(__dp_id);
+                      daikonpp.DpRuntime.markCurrent(__dp_id);
                       __dp_ok = (a >= 0);
                   } catch (Throwable __t) {
                       __dp_ok = false;
                   } finally {
+                      daikonpp.DpRuntime.clearCurrent(__dp_id);
                       daikonpp.DpRuntime.GUARD.get().set(false);
                   }
               }
-              daikonpp.DpRuntime.clearCurrent(__dp_id);
               if (!__dp_ok) {
                   String __json = "{\"type\":\"INV_FAIL\"," + "\"id\":\"d64ce820-c1e1-41ee-89b6-c0cdfa402334\"," + "\"element\":\"sample.MathUtils#sum(int,int):int\"," + "\"file\":\"sample/MathUtils.java\"," + "\"expr\":\"a >= 0\"," + "\"phase\":\"ENTRY\"}";
                   daikonpp.DpRuntime.recordFailed(__dp_id, __json);
@@ -43,20 +43,20 @@ public class MathUtils {
             ;
             try {
                 String __dp_id = "ca653e6a-045e-4849-acc9-54008d8e9bfa";
-                if (!daikonpp.DpRuntime.DISABLED.contains(__dp_id) && !daikonpp.DpRuntime.SEEN_AT_START.contains(__dp_id) && !daikonpp.DpRuntime.SEEN_FAIL.contains(__dp_id)) {
-                    daikonpp.DpRuntime.recordExecuted(__dp_id);
-                    daikonpp.DpRuntime.markCurrent(__dp_id);
+                if (!daikonpp.DpRuntime.DISABLED.contains(__dp_id) && !daikonpp.DpRuntime.SEEN_FAIL.contains(__dp_id)) {
                     boolean __dp_ok = true;
                     if (daikonpp.DpRuntime.GUARD.get().compareAndSet(false, true)) {
                         try {
+                            daikonpp.DpRuntime.recordExecuted(__dp_id);
+                            daikonpp.DpRuntime.markCurrent(__dp_id);
                             __dp_ok = (__dp_res1 == a + b);
                         } catch (Throwable __t) {
                             __dp_ok = false;
                         } finally {
+                            daikonpp.DpRuntime.clearCurrent(__dp_id);
                             daikonpp.DpRuntime.GUARD.get().set(false);
                         }
                     }
-                    daikonpp.DpRuntime.clearCurrent(__dp_id);
                     if (!__dp_ok) {
                         String __json = "{\"type\":\"INV_FAIL\"," + "\"id\":\"ca653e6a-045e-4849-acc9-54008d8e9bfa\"," + "\"element\":\"sample.MathUtils#sum(int,int):int\"," + "\"file\":\"sample/MathUtils.java\"," + "\"expr\":\"__dp_res1 == a + b\"," + "\"phase\":\"EXIT\"}";
                         daikonpp.DpRuntime.recordFailed(__dp_id, __json);
@@ -82,20 +82,20 @@ public class MathUtils {
             ;
             try {
                 String __dp_id = "aeac8e11-4738-4655-a374-c7800b333ad7";
-                if (!daikonpp.DpRuntime.DISABLED.contains(__dp_id) && !daikonpp.DpRuntime.SEEN_AT_START.contains(__dp_id) && !daikonpp.DpRuntime.SEEN_FAIL.contains(__dp_id)) {
-                    daikonpp.DpRuntime.recordExecuted(__dp_id);
-                    daikonpp.DpRuntime.markCurrent(__dp_id);
+                if (!daikonpp.DpRuntime.DISABLED.contains(__dp_id) && !daikonpp.DpRuntime.SEEN_FAIL.contains(__dp_id)) {
                     boolean __dp_ok = true;
                     if (daikonpp.DpRuntime.GUARD.get().compareAndSet(false, true)) {
                         try {
+                            daikonpp.DpRuntime.recordExecuted(__dp_id);
+                            daikonpp.DpRuntime.markCurrent(__dp_id);
                             __dp_ok = (__dp_res1 >= a);
                         } catch (Throwable __t) {
                             __dp_ok = false;
                         } finally {
+                            daikonpp.DpRuntime.clearCurrent(__dp_id);
                             daikonpp.DpRuntime.GUARD.get().set(false);
                         }
                     }
-                    daikonpp.DpRuntime.clearCurrent(__dp_id);
                     if (!__dp_ok) {
                         String __json = "{\"type\":\"INV_FAIL\"," + "\"id\":\"aeac8e11-4738-4655-a374-c7800b333ad7\"," + "\"element\":\"sample.MathUtils#max(int,int):int\"," + "\"file\":\"sample/MathUtils.java\"," + "\"expr\":\"__dp_res1 >= a\"," + "\"phase\":\"EXIT\"}";
                         daikonpp.DpRuntime.recordFailed(__dp_id, __json);
@@ -113,20 +113,20 @@ public class MathUtils {
             ;
             try {
                 String __dp_id = "4cf47b4b-730d-419d-ae60-e38447db0a92";
-                if (!daikonpp.DpRuntime.DISABLED.contains(__dp_id) && !daikonpp.DpRuntime.SEEN_AT_START.contains(__dp_id) && !daikonpp.DpRuntime.SEEN_FAIL.contains(__dp_id)) {
-                    daikonpp.DpRuntime.recordExecuted(__dp_id);
-                    daikonpp.DpRuntime.markCurrent(__dp_id);
+                if (!daikonpp.DpRuntime.DISABLED.contains(__dp_id) && !daikonpp.DpRuntime.SEEN_FAIL.contains(__dp_id)) {
                     boolean __dp_ok = true;
                     if (daikonpp.DpRuntime.GUARD.get().compareAndSet(false, true)) {
                         try {
+                            daikonpp.DpRuntime.recordExecuted(__dp_id);
+                            daikonpp.DpRuntime.markCurrent(__dp_id);
                             __dp_ok = (__dp_res1 >= b);
                         } catch (Throwable __t) {
                             __dp_ok = false;
                         } finally {
+                            daikonpp.DpRuntime.clearCurrent(__dp_id);
                             daikonpp.DpRuntime.GUARD.get().set(false);
                         }
                     }
-                    daikonpp.DpRuntime.clearCurrent(__dp_id);
                     if (!__dp_ok) {
                         String __json = "{\"type\":\"INV_FAIL\"," + "\"id\":\"4cf47b4b-730d-419d-ae60-e38447db0a92\"," + "\"element\":\"sample.MathUtils#max(int,int):int\"," + "\"file\":\"sample/MathUtils.java\"," + "\"expr\":\"__dp_res1 >= b\"," + "\"phase\":\"EXIT\"}";
                         daikonpp.DpRuntime.recordFailed(__dp_id, __json);
@@ -144,20 +144,20 @@ public class MathUtils {
             ;
             try {
                 String __dp_id = "a2fcdc36-7ec9-4e26-b4e7-fb51103655e0";
-                if (!daikonpp.DpRuntime.DISABLED.contains(__dp_id) && !daikonpp.DpRuntime.SEEN_AT_START.contains(__dp_id) && !daikonpp.DpRuntime.SEEN_FAIL.contains(__dp_id)) {
-                    daikonpp.DpRuntime.recordExecuted(__dp_id);
-                    daikonpp.DpRuntime.markCurrent(__dp_id);
+                if (!daikonpp.DpRuntime.DISABLED.contains(__dp_id) && !daikonpp.DpRuntime.SEEN_FAIL.contains(__dp_id)) {
                     boolean __dp_ok = true;
                     if (daikonpp.DpRuntime.GUARD.get().compareAndSet(false, true)) {
                         try {
+                            daikonpp.DpRuntime.recordExecuted(__dp_id);
+                            daikonpp.DpRuntime.markCurrent(__dp_id);
                             __dp_ok = (__dp_res1 == a || __dp_res1 == b);
                         } catch (Throwable __t) {
                             __dp_ok = false;
                         } finally {
+                            daikonpp.DpRuntime.clearCurrent(__dp_id);
                             daikonpp.DpRuntime.GUARD.get().set(false);
                         }
                     }
-                    daikonpp.DpRuntime.clearCurrent(__dp_id);
                     if (!__dp_ok) {
                         String __json = "{\"type\":\"INV_FAIL\"," + "\"id\":\"a2fcdc36-7ec9-4e26-b4e7-fb51103655e0\"," + "\"element\":\"sample.MathUtils#max(int,int):int\"," + "\"file\":\"sample/MathUtils.java\"," + "\"expr\":\"__dp_res1 == a || __dp_res1 == b\"," + "\"phase\":\"EXIT\"}";
                         daikonpp.DpRuntime.recordFailed(__dp_id, __json);
