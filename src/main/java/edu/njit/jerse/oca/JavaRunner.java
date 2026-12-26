@@ -272,6 +272,8 @@ public final class JavaRunner {
       int touched = 0;
 
       Set<String> seen = new HashSet<>();
+      Set<Path> modified = new HashSet<>();
+      Set<Path> outsideRegions = new LinkedHashSet<>();
 
       for (JError je : errors) {
 
@@ -288,13 +290,20 @@ public final class JavaRunner {
 
           if (removed > 0) {
             touched += removed;
+            modified.add(file);
             continue;
           }
         }
 
-        int restored = restoreOriginalFile(file, workSrcRoot, originalSrcRoot);
-        System.out.println("[DP]   restoreOriginalFile → " + restored);
+        outsideRegions.add(file);
+      }
 
+      // Disabling a region can also fix errors elsewhere in the file, so compile again before
+      // giving up all candidates of the file.
+      outsideRegions.removeAll(modified);
+      for (Path file : outsideRegions) {
+        int restored = restoreOriginalFile(file, workSrcRoot, originalSrcRoot);
+        System.out.println("[DP]   restoreOriginalFile → " + restored + " :: " + file);
         touched += restored;
       }
 
@@ -326,11 +335,11 @@ public final class JavaRunner {
   }
 
   /**
-   * Disables the invariant region around a given line number by commenting it out.
+   * Disables the invariant region that contains a given line number by commenting it out.
    *
    * @param file source file containing the invariant
    * @param lineno line number where the error occurred (1-based)
-   * @return 1 if a region was disabled, 0 otherwise
+   * @return 1 if a region was disabled, 0 if the line is not in a region
    */
   static int removeInvariantRegion(Path file, int lineno) {
     try {
@@ -341,13 +350,22 @@ public final class JavaRunner {
 
       int idx = Math.max(0, Math.min(lineno - 1, lines.size() - 1));
 
+      // The line is inside a region only if no other region ends before it or begins after it.
+      // Otherwise this would comment out the project's own code between two regions.
       for (int i = idx; i >= 0; i--) {
+        if (i != idx && (lines.get(i).contains(ONELINE_END) || lines.get(i).contains(BLOCK_END))) {
+          return 0;
+        }
         if (lines.get(i).contains(ONELINE_BEGIN) || lines.get(i).contains(BLOCK_BEGIN)) {
           begin = i;
           break;
         }
       }
       for (int i = idx; i < lines.size(); i++) {
+        if (i != idx
+            && (lines.get(i).contains(ONELINE_BEGIN) || lines.get(i).contains(BLOCK_BEGIN))) {
+          return 0;
+        }
         if (lines.get(i).contains(ONELINE_END) || lines.get(i).contains(BLOCK_END)) {
           end = i;
           break;

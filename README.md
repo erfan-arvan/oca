@@ -159,7 +159,7 @@ Rules (`<RULE>` / `<Rule>`):
 
 | Environment variable | System property | Default | Purpose |
 |---|---|---|---|
-| `DP_AUTOFILTER_MAX_MODIFY_PASSES` | `dp.autofilterMaxModifyPasses` | `10` | Compile passes that remove the guard at each error location. |
+| `DP_AUTOFILTER_MAX_MODIFY_PASSES` | `dp.autofilterMaxModifyPasses` | `10` | Compile passes that remove the guard at each error location. A file whose errors all lie outside its guards is restored to its original version. |
 | `DP_AUTOFILTER_MAX_EXTRA_PASSES` | `dp.autofilterMaxExtraPasses` | `20` | Further passes that restore each still-failing **file** to its original, uninstrumented version (losing all of that file's candidates). |
 | `DP_EXTERNAL_COMPILE_CP` | `dp.externalCompileClasspath` | `""` | External mode: classpath for the auto-filter `javac` compile. |
 | `DP_COMPILE_MAIN_SCRIPT` | `dp.compileMainScript` | — | Script used instead of `javac` to compile main sources during auto-filtering. |

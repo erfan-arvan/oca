@@ -128,6 +128,8 @@ public final class ExternalCompileRunner {
 
       int touched = 0;
       Set<String> seenErrors = new HashSet<>();
+      Set<Path> modified = new HashSet<>();
+      Set<Path> outsideRegions = new LinkedHashSet<>();
 
       for (JError je : errors) {
 
@@ -181,11 +183,19 @@ public final class ExternalCompileRunner {
 
           if (removed > 0) {
             touched += removed;
+            modified.add(file);
             System.out.println("[DP] disabled invariant in " + file + " @ line " + je.line);
             continue;
           }
         }
 
+        outsideRegions.add(file);
+      }
+
+      // Disabling a region can also fix errors elsewhere in the file, so compile again before
+      // giving up all candidates of the file.
+      outsideRegions.removeAll(modified);
+      for (Path file : outsideRegions) {
         int restored = restoreOriginalFile(file, workSrcRoot, originalSrcRoot);
         System.out.println("[DP]   restoreOriginalFile → " + restored);
 
