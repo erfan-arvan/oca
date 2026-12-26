@@ -1,5 +1,7 @@
 package edu.njit.jerse.oca.results;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import edu.njit.jerse.oca.model.InvariantRecord;
 import edu.njit.jerse.oca.model.InvariantSpec;
 import edu.njit.jerse.oca.model.ProgramElementId;
@@ -19,6 +21,9 @@ import java.util.stream.Collectors;
  * <p>TODO: For higher concurrency or querying, consider migrating to SQLite.
  */
 public final class InvariantRegistry {
+
+  private static final ObjectMapper MAPPER = new ObjectMapper();
+
   /** Life-cycle status of each invariant record. */
   public enum Verdict {
     PROPOSED,
@@ -215,7 +220,7 @@ public final class InvariantRegistry {
     try {
       for (String line : Files.readAllLines(jsonl, StandardCharsets.UTF_8)) {
         if (line == null || line.isBlank()) continue;
-        Map<String, String> m = parseFlatJson(line);
+        Map<String, String> m = parseLine(line);
         String kind = m.getOrDefault("kind", "METHOD_ENTRY");
         String element = m.getOrDefault("element", "");
         String expr = m.getOrDefault("expr", "").trim().replaceAll("\\s+", " ");
@@ -245,17 +250,17 @@ public final class InvariantRegistry {
   }
 
   private StringBuilder kv(StringBuilder sb, String k, String v) {
-    sb.append("\"").append(esc(k)).append("\":\"").append(esc(v)).append("\"");
+    try {
+      sb.append(MAPPER.writeValueAsString(k)).append(":").append(MAPPER.writeValueAsString(v));
+    } catch (JsonProcessingException e) {
+      throw new IllegalArgumentException(e);
+    }
     return sb;
-  }
-
-  private String esc(String s) {
-    return s.replace("\\", "\\\\").replace("\"", "\\\"");
   }
 
   // For brevity we parse essential fields back; meta fields may be ignored here.
   private InvariantRecord fromJson(String json) {
-    Map<String, String> m = parseFlatJson(json);
+    Map<String, String> m = parseLine(json);
 
     // required
     String idStr = m.get("id");
@@ -332,21 +337,21 @@ public final class InvariantRegistry {
     return ProgramElementId.forMethod(pkg, topLevelClass, nestedPath, filePath, descriptor);
   }
 
-  private Map<String, String> parseFlatJson(String json) {
-    // tiny parser for {"k":"v",...} without escaped commas (we escape quotes only)
+  /**
+   * Parses one registry line.
+   *
+   * @param line a JSON object with string values
+   * @return its fields, or an empty map if the line is not a JSON object
+   */
+  public static Map<String, String> parseLine(String line) {
     Map<String, String> out = new HashMap<>();
-    String inner = json.trim();
-    if (inner.startsWith("{")) inner = inner.substring(1);
-    if (inner.endsWith("}")) inner = inner.substring(0, inner.length() - 1);
-    if (inner.isBlank()) return out;
-    for (String part : inner.split("\",\"")) {
-      String p = part.replaceAll("^\"", "").replaceAll("\"$", "");
-      int idx = p.indexOf("\":\"");
-      if (idx > 0) {
-        String k = p.substring(0, idx);
-        String v = p.substring(idx + 3);
-        out.put(k, v);
-      }
+    try {
+      MAPPER
+          .readTree(line)
+          .fields()
+          .forEachRemaining(e -> out.put(e.getKey(), e.getValue().asText()));
+    } catch (JsonProcessingException e) {
+      System.err.println("[DP] Ignoring malformed registry line: " + line);
     }
     return out;
   }

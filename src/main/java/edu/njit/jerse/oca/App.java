@@ -1598,19 +1598,20 @@ public final class App {
     return s.replace("\\", "\\\\").replace("\"", "\\\"");
   }
 
-  private static Map<UUID, edu.njit.jerse.oca.App.RecordLite> parseRegistryLite(
-      Path registryJsonl) {
+  static Map<UUID, edu.njit.jerse.oca.App.RecordLite> parseRegistryLite(Path registryJsonl) {
     Map<UUID, edu.njit.jerse.oca.App.RecordLite> out = new HashMap<>();
     if (!Files.exists(registryJsonl)) return out;
     try {
       for (String line : Files.readAllLines(registryJsonl)) {
         if (line.isBlank()) continue;
-        UUID id = extract(line, "\"id\":\"", "\"").map(UUID::fromString).orElse(null);
-        String expr = extract(line, "\"expr\":\"", "\"").orElse(null);
-        String kind = extract(line, "\"kind\":\"", "\"").orElse("METHOD_ENTRY");
-        String element = extract(line, "\"element\":\"", "\"").orElse("<?>");
-        if (id != null && expr != null)
-          out.put(id, new edu.njit.jerse.oca.App.RecordLite(id, expr, kind, element));
+        Map<String, String> fields = InvariantRegistry.parseLine(line);
+        String expr = fields.get("expr");
+        String idText = fields.get("id");
+        if (idText == null || expr == null) continue;
+        UUID id = UUID.fromString(idText);
+        String kind = fields.getOrDefault("kind", "METHOD_ENTRY");
+        String element = fields.getOrDefault("element", "<?>");
+        out.put(id, new edu.njit.jerse.oca.App.RecordLite(id, expr, kind, element));
       }
     } catch (IOException e) {
       throw new RuntimeException("Failed reading registry: " + e.getMessage(), e);
@@ -1618,16 +1619,7 @@ public final class App {
     return out;
   }
 
-  private static Optional<String> extract(String s, String start, String end) {
-    int i = s.indexOf(start);
-    if (i < 0) return Optional.empty();
-    int j = s.indexOf(end, i + start.length());
-    if (j < 0) return Optional.empty();
-    return Optional.of(
-        s.substring(i + start.length(), j).replace("\\\"", "\"").replace("\\\\", "\\"));
-  }
-
-  private static final class RecordLite {
+  static final class RecordLite {
     final UUID id;
     final String expr;
     final String kind;
