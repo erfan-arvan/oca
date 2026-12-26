@@ -84,6 +84,7 @@ public final class DryRunTokenCounter {
   private final @Nullable Path cassetteDir;
   private final double inputPricePerM;
   private final double outputPricePerM;
+  private final CassetteKeys keys;
   private final ConcurrentLinkedQueue<Entry> entries = new ConcurrentLinkedQueue<>();
   private static final ObjectMapper JSON = new ObjectMapper();
 
@@ -106,6 +107,15 @@ public final class DryRunTokenCounter {
       @Nullable Path cassetteDir,
       double inputPricePerM,
       double outputPricePerM) {
+    this(modelLabel, cassetteDir, inputPricePerM, outputPricePerM, CassetteKeys.PROMPT_ONLY);
+  }
+
+  DryRunTokenCounter(
+      String modelLabel,
+      @Nullable Path cassetteDir,
+      double inputPricePerM,
+      double outputPricePerM,
+      CassetteKeys keys) {
     EncodingType type = encodingFor(modelLabel);
     this.encoding = Encodings.newDefaultEncodingRegistry().getEncoding(type);
     this.encodingName = type.getName();
@@ -113,6 +123,7 @@ public final class DryRunTokenCounter {
     this.cassetteDir = cassetteDir;
     this.inputPricePerM = inputPricePerM;
     this.outputPricePerM = outputPricePerM;
+    this.keys = keys;
   }
 
   /** Tokenizer used by the given OpenAI model name. */
@@ -131,7 +142,15 @@ public final class DryRunTokenCounter {
 
   /** Records the prompt that would have been sent for a program point. */
   public void record(ProgramPoint point, String system, String user) {
-    String key = Cassette.key(system, user);
+    String key = keys.toWrite(system, user);
+    int outputTokens = -1;
+    for (String candidate : keys.toRead(system, user)) {
+      outputTokens = recordedOutputTokens(candidate);
+      if (outputTokens >= 0) {
+        key = candidate;
+        break;
+      }
+    }
     entries.add(
         new Entry(
             point.kind(),
@@ -139,7 +158,7 @@ public final class DryRunTokenCounter {
             key,
             countTokens(system),
             countTokens(user),
-            recordedOutputTokens(key)));
+            outputTokens));
   }
 
   /**

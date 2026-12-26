@@ -72,6 +72,8 @@ unset DP_DISABLE_REAL_LLM
 # Capture cassettes in a predictable path
 export DP_LLM_CASSETTES="$ROOT/src/test/cassettes"
 mkdir -p "$DP_LLM_CASSETTES"
+# Test cassettes are replayed whatever model is configured, so key them by the prompt alone
+export DP_LLM_CASSETTE_KEY=prompt
 
 # -------------------------------
 # 3) Read config.json (if exists)

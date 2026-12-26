@@ -108,7 +108,8 @@ public final class LlmInvariantGenerator {
         model,
         (cassettes == null || cassettes.isBlank()) ? null : Path.of(cassettes),
         config.llmPriceInputPerM(),
-        config.llmPriceOutputPerM());
+        config.llmPriceOutputPerM(),
+        CassetteKeys.of(config));
   }
 
   /** The dry-run token counter, or null when not in dry-run mode. */
@@ -348,7 +349,8 @@ public final class LlmInvariantGenerator {
 
     if (cassetteDir != null && !cassetteDir.isBlank()) {
       Path dir = Path.of(cassetteDir);
-      LlmClient replay = new ReplayingLlmClient(dir);
+      CassetteKeys keys = CassetteKeys.of(config);
+      LlmClient replay = new ReplayingLlmClient(dir, keys);
 
       if (disableReal) {
         // Replay-only mode — do not create the real client (no API key needed).
@@ -357,7 +359,7 @@ public final class LlmInvariantGenerator {
 
       // Recording mode: fall through to build the real client, then wrap it.
       LlmClient realClient = buildRealClient(config);
-      return new RecordingCompositeLlmClient(replay, realClient, dir);
+      return new RecordingCompositeLlmClient(replay, realClient, dir, keys);
     }
 
     // ------------------------------

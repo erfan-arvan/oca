@@ -23,6 +23,7 @@ public final class RecordingCompositeLlmClient implements LlmClient {
   private final LlmClient primary;
   private final LlmClient fallback;
   private final Path cassetteDir;
+  private final CassetteKeys keys;
 
   /**
    * Constructs a composite client that first replays from a primary client and falls back to a live
@@ -33,9 +34,15 @@ public final class RecordingCompositeLlmClient implements LlmClient {
    * @param cassetteDir directory where new cassettes should be written
    */
   public RecordingCompositeLlmClient(LlmClient primary, LlmClient fallback, Path cassetteDir) {
+    this(primary, fallback, cassetteDir, CassetteKeys.PROMPT_ONLY);
+  }
+
+  RecordingCompositeLlmClient(
+      LlmClient primary, LlmClient fallback, Path cassetteDir, CassetteKeys keys) {
     this.primary = primary;
     this.fallback = fallback;
     this.cassetteDir = cassetteDir;
+    this.keys = keys;
   }
 
   /**
@@ -50,7 +57,7 @@ public final class RecordingCompositeLlmClient implements LlmClient {
   @Override
   public List<LlmInvariantGenerator.InvariantsOut.Item> complete(String system, String user)
       throws IOException {
-    String key = Cassette.key(system, user);
+    String key = keys.toWrite(system, user);
     try {
       return primary.complete(system, user);
     } catch (IOException miss) {
@@ -60,7 +67,8 @@ public final class RecordingCompositeLlmClient implements LlmClient {
       out.invariants = items;
       try {
         Cassette.write(cassetteDir, key, out);
-      } catch (Exception ignore) {
+      } catch (Exception e) {
+        System.err.println("[DP-LLM] could not record the answer in " + cassetteDir + ": " + e);
       }
       return items;
     }

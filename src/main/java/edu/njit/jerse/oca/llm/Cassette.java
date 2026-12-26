@@ -6,6 +6,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
 import java.security.MessageDigest;
 import java.util.*;
+import org.checkerframework.checker.nullness.qual.Nullable;
 
 /**
  * Utility class for storing and retrieving serialized LLM request/response pairs ("cassettes").
@@ -35,15 +36,28 @@ final class Cassette {
    * @return deterministic 20-character hex key
    */
   static String key(String system, String user) {
+    return key(system, user, null);
+  }
+
+  /**
+   * Computes the key for a prompt pair together with what else determines the answer.
+   *
+   * @param system the system prompt
+   * @param user the user prompt
+   * @param identity model, settings and repetition, or null to use the prompts alone
+   * @return deterministic 20-character hex key
+   */
+  static String key(String system, String user, @Nullable Map<String, Object> identity) {
     // Stable hash of canonical JSON request (easy and robust)
     Map<String, Object> req = new TreeMap<>();
     req.put("system", system);
     req.put("user", user);
+    if (identity != null) req.put("identity", identity);
     String canonical;
     try {
       canonical = MAPPER.writeValueAsString(req);
     } catch (Exception e) {
-      canonical = system + "\n" + user;
+      canonical = system + "\n" + user + (identity == null ? "" : "\n" + identity);
     }
     String key = sha256(canonical).substring(0, 20);
 
@@ -62,9 +76,11 @@ final class Cassette {
    */
   static void write(Path dir, String key, Object value) throws Exception {
     Files.createDirectories(dir);
-    Path f = dir.resolve(key + ".json");
     String json = MAPPER.writerWithDefaultPrettyPrinter().writeValueAsString(value);
-    Files.writeString(f, json, StandardCharsets.UTF_8);
+    // Written to a temporary file first, so that a killed run leaves no partial cassette.
+    Path partial = dir.resolve(key + "." + UUID.randomUUID() + ".tmp");
+    Files.writeString(partial, json, StandardCharsets.UTF_8);
+    Files.move(partial, dir.resolve(key + ".json"), StandardCopyOption.REPLACE_EXISTING);
   }
 
   /**

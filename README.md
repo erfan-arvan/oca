@@ -119,6 +119,8 @@ Booleans accept `1/true/yes/on` and `0/false/no/off`. An unset or unparseable va
 | `DP_IO_EXAMPLES_INDEX` | `dp.ioExamplesIndex` | — | Index file for `IO_EXAMPLES` context. |
 | `DP_LLM_CASSETTES` | `dp.llmCassettes` | — | Cassette directory of recorded LLM responses (see [LLM backends](#llm-backends)). |
 | `DP_DISABLE_REAL_LLM` | `dp.disableRealLlm` | `false` | With cassettes: replay only, never call the LLM. |
+| `DP_LLM_REPETITION` | `dp.llmRepetition` | — | Label that keeps the recorded responses of repeated runs apart. |
+| `DP_LLM_CASSETTE_KEY` | `dp.llmCassetteKey` | `full` | `full`, or `prompt` to look up recordings by the prompt alone (see [LLM backends](#llm-backends)). |
 | `DP_LLM_TOTAL_TIMEOUT_SEC` | `dp.llmTotalTimeoutSec` | `180` | Deadline for the **whole** LLM phase. Points not answered by then get no candidates. Raise it for large projects or slow models, or set `0` for no deadline. |
 | `DP_LLM_POLL_STEP_MS` | `dp.llmPollStepMs` | `1500` | Progress-report interval during the LLM phase. |
 | `DP_LLM_DRY_RUN` | `dp.llmDryRun` | `false` | Build and count prompts only (see [Dry run](#dry-run-token-and-cost-estimate)). |
@@ -176,7 +178,9 @@ Rules (`<RULE>` / `<Rule>`):
 
 - **OpenAI (default).** Needs `OPENAI_API_KEY`.
 - **Record and replay.** Set `DP_LLM_CASSETTES=<dir>`.
-  Each prompt is looked up by a hash of its exact system and user text. A recorded response is replayed; otherwise the LLM is called and the response is recorded.
+  Each response is looked up by a hash of the exact system and user text, the model, and its settings (`llmSettings` in the config summary). A recorded response is replayed; otherwise the LLM is called and the response is recorded.
+  To repeat an experiment, set `DP_LLM_REPETITION` to a different value (e.g. `1` to `5`) for each run. Otherwise the later runs replay the responses of the first, unless their seeds differ.
+  Recordings made by earlier versions of Oca are keyed by the prompt alone. They are used with `DP_DISABLE_REAL_LLM=1`, or with `DP_LLM_CASSETTE_KEY=prompt`, which ignores the model, its settings, and the repetition.
   Add `DP_DISABLE_REAL_LLM=1` to replay only: then no API key is needed, and points without a recorded response get no candidates.
   Any change to a prompt (strategy, contexts, `maxK`, source text) changes its key.
 - **Other servers.** Set `DP_LLM_PROVIDER=local` and choose the protocol with `DP_LLM_LOCAL_BACKEND`:

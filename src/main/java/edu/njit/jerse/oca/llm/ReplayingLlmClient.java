@@ -1,6 +1,7 @@
 package edu.njit.jerse.oca.llm;
 
 import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 
@@ -20,6 +21,7 @@ import java.util.List;
  */
 public final class ReplayingLlmClient implements LlmClient {
   private final Path cassetteDir;
+  private final CassetteKeys keys;
 
   /**
    * Constructs a replay-only LLM client that loads responses from the given cassette directory.
@@ -27,14 +29,19 @@ public final class ReplayingLlmClient implements LlmClient {
    * @param cassetteDir path to the directory containing pre-recorded LLM response files
    */
   public ReplayingLlmClient(Path cassetteDir) {
+    this(cassetteDir, CassetteKeys.PROMPT_ONLY);
+  }
+
+  ReplayingLlmClient(Path cassetteDir, CassetteKeys keys) {
     this.cassetteDir = cassetteDir;
+    this.keys = keys;
   }
 
   /**
    * Returns the cached LLM response corresponding to the given prompt pair.
    *
-   * <p>The key is computed from the system and user prompts using {@link Cassette#key(String,
-   * String)}. If the cassette file is missing or unreadable, an {@link IOException} is thrown.
+   * <p>The key is chosen by {@link CassetteKeys}. If the cassette file is missing or unreadable, an
+   * {@link IOException} is thrown.
    *
    * @param system the system prompt text
    * @param user the user prompt text
@@ -44,7 +51,14 @@ public final class ReplayingLlmClient implements LlmClient {
   @Override
   public List<LlmInvariantGenerator.InvariantsOut.Item> complete(String system, String user)
       throws IOException {
-    String key = Cassette.key(system, user);
+    List<String> candidates = keys.toRead(system, user);
+    String key = candidates.get(0);
+    for (String candidate : candidates) {
+      if (Files.exists(cassetteDir.resolve(candidate + ".json"))) {
+        key = candidate;
+        break;
+      }
+    }
     try {
       LlmInvariantGenerator.InvariantsOut out =
           Cassette.read(cassetteDir, key, LlmInvariantGenerator.InvariantsOut.class);

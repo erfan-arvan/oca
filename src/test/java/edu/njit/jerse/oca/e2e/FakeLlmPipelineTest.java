@@ -19,6 +19,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -36,6 +37,7 @@ public class FakeLlmPipelineTest {
   private Path project;
   private volatile List<String> candidates = List.of();
   private volatile int status = 200;
+  private final AtomicInteger requests = new AtomicInteger();
 
   @BeforeEach
   void setUp() throws IOException {
@@ -43,6 +45,7 @@ public class FakeLlmPipelineTest {
     server.createContext(
         "/api/generate",
         exchange -> {
+          requests.incrementAndGet();
           String prompt =
               JSON.readTree(exchange.getRequestBody().readAllBytes()).get("prompt").asText();
           // Propose candidates only at the entry of check(int).
@@ -121,6 +124,30 @@ public class FakeLlmPipelineTest {
         assertThrows(
             IllegalStateException.class, () -> runPipeline("java -cp out sample.Checker 1"));
     assertTrue(e.getMessage().contains("All LLM requests failed"));
+  }
+
+  @Test
+  public void recordingsAreReplayedOnlyForTheSameModelSettingsAndRepetition() throws Exception {
+    String test = "java -cp out sample.Checker 1";
+    candidates = List.of("n > 0");
+    runPipeline(test);
+    int perRun = requests.get();
+    assertTrue(perRun > 0);
+
+    candidates = List.of("n != 7");
+    assertEquals(Map.of("n > 0", "HELD"), runPipeline(test));
+    assertEquals(perRun, requests.get(), "same configuration: replayed");
+
+    int expected = perRun;
+    for (String[] change :
+        new String[][] {
+          {"dp.llmLocalModel", "other"}, {"dp.llmSeed", "2"}, {"dp.llmRepetition", "2"}
+        }) {
+      set(change[0], change[1]);
+      assertEquals(Map.of("n != 7", "HELD"), runPipeline(test), change[0]);
+      expected += perRun;
+      assertEquals(expected, requests.get(), change[0]);
+    }
   }
 
   // ---- helpers ----

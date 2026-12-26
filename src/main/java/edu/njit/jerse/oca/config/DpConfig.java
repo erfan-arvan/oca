@@ -70,6 +70,8 @@ public final class DpConfig {
   private final LlmSettings llmSettings;
   private final @Nullable String llmLocalApiKey;
   private final int llmMaxRetries;
+  private final @Nullable String llmRepetition;
+  private final boolean cassetteKeyPromptOnly;
   private final String llmLocalUrl;
   private final String llmLocalModel;
 
@@ -122,6 +124,8 @@ public final class DpConfig {
       LlmSettings llmSettings,
       @Nullable String llmLocalApiKey,
       int llmMaxRetries,
+      @Nullable String llmRepetition,
+      boolean cassetteKeyPromptOnly,
       String llmLocalUrl,
       String llmLocalModel,
       boolean enableTestFilter,
@@ -165,6 +169,8 @@ public final class DpConfig {
     this.llmSettings = llmSettings;
     this.llmLocalApiKey = llmLocalApiKey;
     this.llmMaxRetries = llmMaxRetries;
+    this.llmRepetition = llmRepetition;
+    this.cassetteKeyPromptOnly = cassetteKeyPromptOnly;
     this.llmLocalUrl = llmLocalUrl;
     this.llmLocalModel = llmLocalModel;
     this.enableTestFilter = enableTestFilter;
@@ -311,6 +317,16 @@ public final class DpConfig {
   /** bearer token for the local provider's server, or null if it needs none; never printed */
   public @Nullable String llmLocalApiKey() {
     return llmLocalApiKey;
+  }
+
+  /** label that keeps the recorded answers of repeated runs apart, or null */
+  public @Nullable String llmRepetition() {
+    return llmRepetition;
+  }
+
+  /** whether cassettes are keyed by the prompt alone, ignoring the model and its settings */
+  public boolean cassetteKeyPromptOnly() {
+    return cassetteKeyPromptOnly;
   }
 
   /**
@@ -641,6 +657,17 @@ public final class DpConfig {
 
     int llmMaxRetries = Math.max(0, getInt("dp.llmMaxRetries", "DP_LLM_MAX_RETRIES", 3, env, file));
 
+    String llmRepetition = getSetting("dp.llmRepetition", "DP_LLM_REPETITION", env, file);
+
+    String cassetteKey =
+        Objects.requireNonNullElse(
+            getSetting("dp.llmCassetteKey", "DP_LLM_CASSETTE_KEY", env, file), "full");
+    if (!cassetteKey.equals("full") && !cassetteKey.equals("prompt")) {
+      throw new IllegalArgumentException(
+          "Invalid DP_LLM_CASSETTE_KEY: '" + cassetteKey + "' (expected full or prompt)");
+    }
+    boolean cassetteKeyPromptOnly = cassetteKey.equals("prompt");
+
     boolean enableTestFilter = getBool("dp.testFilter", "DP_TEST_FILTER", false, env, file);
 
     int testFilterMethodBatchSize =
@@ -710,6 +737,8 @@ public final class DpConfig {
         llmSettings,
         llmLocalApiKey,
         llmMaxRetries,
+        llmRepetition,
+        cassetteKeyPromptOnly,
         llmLocalUrl,
         llmLocalModel,
         enableTestFilter,
@@ -946,6 +975,8 @@ public final class DpConfig {
     System.out.println("llmProvider = " + llmProvider);
     System.out.println("llmSettings = " + llmSettings.asMap());
     System.out.println("llmMaxRetries = " + llmMaxRetries);
+    System.out.println("llmRepetition = " + llmRepetition);
+    System.out.println("cassetteKeyPromptOnly = " + cassetteKeyPromptOnly);
     System.out.println("llmLocalUrl = " + llmLocalUrl);
     System.out.println("llmLocalModel = " + llmLocalModel);
 
