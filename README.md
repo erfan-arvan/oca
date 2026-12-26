@@ -239,6 +239,7 @@ The JSON schema sent with each request (structured output) is not counted.
    | `HELD` | executed, never falsified |
    | `FALSIFIED` | executed and falsified |
    | `NEVER_EXECUTED` | compiled but never reached |
+   | `DISABLED` | disabled because of a hang or, with `DP_TEST_FILTER`, a test failure |
    | `FAILED_TO_COMPILE` | removed by auto-filtering |
    | `FAILED_TO_INJECT` | guard could not be generated |
 
@@ -248,6 +249,7 @@ The JSON schema sent with each request (structured output) is not counted.
 
 - `daikonpp_registry.jsonl` (`DP_REGISTRY`) — one JSON line per accepted candidate: `id`, `expr`, `rationale`, `kind`, `element`, `file`, `createdAt`.
 - `daikonpp_outcomes.jsonl` (`DP_OUTCOMES`) — one line per candidate: `id`, `compiled`, `executed`, `verdict`.
+  With `DP_TEST_FILTER`, it holds the results of the final rerun, without the disabled candidates; the results of the first run are kept in `daikonpp_outcomes_before_test_filter.jsonl`.
 - `daikonpp_invariant_metrics.jsonl` (next to the outcomes file) — variable counts and project-method calls of each held invariant.
 - `<DP_WORKDIR>/project-<timestamp>/` — the instrumented working copy (kept unless `DP_KEEP_WORK=false`).
   - Native modes:

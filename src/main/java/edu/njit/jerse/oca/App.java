@@ -907,31 +907,15 @@ public final class App {
     compiledIds.removeAll(nonCompiled);
     compiledIds.removeAll(failedToInject);
 
-    Map<UUID, InvariantRegistry.Outcome> outcomes = new HashMap<>();
-    for (var e : all.entrySet()) {
-      UUID id = e.getKey();
-      boolean compiled = compiledIds.contains(id);
-      boolean exec = executed.contains(id);
-
-      InvariantRegistry.Verdict verdict;
-      if (failedToInject.contains(id)) {
-        // Never injected, so it can be neither held nor falsified.
-        exec = false;
-        verdict = InvariantRegistry.Verdict.FAILED_TO_INJECT;
-      } else if (nonCompiled.contains(id)) {
-        verdict = InvariantRegistry.Verdict.FAILED_TO_COMPILE;
-      } else if (exec && falsified.contains(id)) {
-        verdict = InvariantRegistry.Verdict.FALSIFIED;
-      } else if (exec) {
-        verdict = InvariantRegistry.Verdict.HELD;
-      } else if (compiled) {
-        verdict = InvariantRegistry.Verdict.NEVER_EXECUTED;
-      } else {
-        verdict = InvariantRegistry.Verdict.PROPOSED;
-      }
-
-      outcomes.put(id, new InvariantRegistry.Outcome(compiled, exec, verdict));
-    }
+    Map<UUID, InvariantRegistry.Outcome> outcomes =
+        InvariantRegistry.computeOutcomes(
+            new HashSet<>(all.keySet()),
+            nonCompiled,
+            failedToInject,
+            disabledByStale,
+            executed,
+            falsified);
+    executed.retainAll(executedIds(outcomes));
 
     InvariantRegistry.writeOutcomes(cfg.outcomesPath(), outcomes);
     System.out.println(">>> Outcomes: " + cfg.outcomesPath().toAbsolutePath());
@@ -1143,6 +1127,44 @@ public final class App {
       }
       Set<UUID> filteredNonCompiled = LogParser.readNonCompiledIds(filterResult.finalMainSrcRoot);
 
+      if (filterResult.finalShmDir != null) {
+        // The suite was rerun without the disabled invariants, which replaces the first results.
+        Set<UUID> disabled = new HashSet<>(disabledByStale);
+        disabled.addAll(filterResult.removedIds);
+        Map<UUID, InvariantRegistry.Outcome> filteredOutcomes =
+            InvariantRegistry.computeOutcomes(
+                new HashSet<>(all.keySet()),
+                filteredNonCompiled,
+                failedToInject,
+                disabled,
+                filteredExecuted,
+                filteredFalsified);
+        filteredExecuted.retainAll(executedIds(filteredOutcomes));
+
+        Path unfiltered =
+            cfg.outcomesPath().resolveSibling("daikonpp_outcomes_before_test_filter.jsonl");
+        Files.move(
+            cfg.outcomesPath(), unfiltered, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+        InvariantRegistry.writeOutcomes(cfg.outcomesPath(), filteredOutcomes);
+        System.out.println(">>> TEST-FILTER outcomes: " + cfg.outcomesPath().toAbsolutePath());
+        System.out.println(">>> Outcomes before the test filter: " + unfiltered.toAbsolutePath());
+
+        Map<String, List<edu.njit.jerse.oca.App.RecordLite>> filteredHeldByMethod = new TreeMap<>();
+        for (var r : all.values()) {
+          InvariantRegistry.Outcome outcome = filteredOutcomes.get(r.id);
+          if (outcome != null && outcome.verdict == InvariantRegistry.Verdict.HELD) {
+            filteredHeldByMethod.computeIfAbsent(r.element, __ -> new ArrayList<>()).add(r);
+          }
+        }
+        writeInvariantMetrics(
+            filteredHeldByMethod, heldInvariantProjectMethods, cfg.outcomesPath());
+      }
+      if (onlineDetectedFailure.isPresent() && filterResult.finalExitCode != 0) {
+        System.err.println(
+            ">>> WARNING: tests still fail after the test filter; the outcomes come from a run that"
+                + " was stopped at a failure and may be INCOMPLETE.");
+      }
+
       System.out.println(">>> TEST-FILTER FINAL TOTALS:");
       System.out.println("  executed=" + filteredExecuted.size());
       System.out.println("  falsified=" + filteredFalsified.size());
@@ -1251,6 +1273,15 @@ public final class App {
   }
 
   // ----- helpers -----
+
+  private static Set<UUID> executedIds(Map<UUID, InvariantRegistry.Outcome> outcomes) {
+    Set<UUID> ids = new HashSet<>();
+    outcomes.forEach(
+        (id, outcome) -> {
+          if (outcome.executed) ids.add(id);
+        });
+    return ids;
+  }
 
   /**
    * Creates the directory through which child JVMs report results.

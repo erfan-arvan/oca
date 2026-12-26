@@ -28,6 +28,11 @@ public final class InvariantRegistry {
     FALSIFIED,
     NEVER_EXECUTED,
     FAILED_TO_COMPILE,
+    /**
+     * The candidate was disabled because it, or a run in which it was active, hung, or because it
+     * made a test fail.
+     */
+    DISABLED,
     /** The candidate's guard could not be generated, so it was never injected. */
     FAILED_TO_INJECT
   }
@@ -113,6 +118,46 @@ public final class InvariantRegistry {
   }
 
   // ----- Outcomes writing -----
+
+  /**
+   * Determines the outcome of each candidate.
+   *
+   * @param all all candidates
+   * @param nonCompiled candidates removed because they do not compile
+   * @param failedToInject candidates whose guard could not be generated
+   * @param disabled candidates disabled because of a hang or a test failure
+   * @param executed candidates evaluated at least once
+   * @param falsified candidates that evaluated to false or threw
+   * @return the outcome of each candidate; a disabled candidate counts as executed only if it was
+   *     falsified
+   */
+  public static Map<UUID, Outcome> computeOutcomes(
+      Set<UUID> all,
+      Set<UUID> nonCompiled,
+      Set<UUID> failedToInject,
+      Set<UUID> disabled,
+      Set<UUID> executed,
+      Set<UUID> falsified) {
+    Map<UUID, Outcome> outcomes = new HashMap<>();
+    for (UUID id : all) {
+      Outcome outcome;
+      if (failedToInject.contains(id)) {
+        outcome = new Outcome(false, false, Verdict.FAILED_TO_INJECT);
+      } else if (nonCompiled.contains(id)) {
+        outcome = new Outcome(false, false, Verdict.FAILED_TO_COMPILE);
+      } else if (executed.contains(id) && falsified.contains(id)) {
+        outcome = new Outcome(true, true, Verdict.FALSIFIED);
+      } else if (disabled.contains(id)) {
+        outcome = new Outcome(true, false, Verdict.DISABLED);
+      } else if (executed.contains(id)) {
+        outcome = new Outcome(true, true, Verdict.HELD);
+      } else {
+        outcome = new Outcome(true, false, Verdict.NEVER_EXECUTED);
+      }
+      outcomes.put(id, outcome);
+    }
+    return outcomes;
+  }
 
   /** Backward-compatible: write outcomes next to the registry as a sidecar file. */
   public static void writeOutcomes(Path outPath, Map<UUID, Outcome> outcomes) {
