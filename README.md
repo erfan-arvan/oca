@@ -69,6 +69,7 @@ This mode is chosen automatically when the first two arguments are both existing
   This uses `javac` with `DP_EXTERNAL_COMPILE_CP` as classpath, or your own script if `DP_COMPILE_MAIN_SCRIPT` is set.
 - Then `bash <script.sh>` is run from the root of the working copy. The script path may be absolute or relative to the project root.
 - Runtime results are collected through a shared-memory directory (`/dev/shm/daikonpp-<pid>`, or under `DP_SHM_BASE` if set), so they survive child JVMs being killed.
+  Systems without `/dev/shm`, such as macOS, use a directory under `DP_WORKDIR` instead.
   If a run hangs, the guards that were executing are disabled and the script is run again.
 
 A shorter form, `java -jar oca.jar <projectDir> --cmd <script.sh>`, treats `<projectDir>` as both project root and main source root.
@@ -165,7 +166,7 @@ Rules (`<RULE>` / `<Rule>`):
 | `DP_MAX_TIMEOUT_MINUTES` | `dp.maxTimeoutMinutes` | `480` | External mode: upper bound for the per-run timeout (starts at 60 min, doubled on retries). |
 | `DP_TEST_FILTER` | `dp.testFilter` | `false` | External mode: find and disable candidates that make tests fail (delta debugging). |
 | `DP_TEST_FILTER_METHOD_BATCH_SIZE` | `dp.testFilterMethodBatchSize` | `1` | Currently unused by the delta-debugging test filter. |
-| `DP_SHM_BASE` | — | `/dev/shm` | External mode: base directory for shared-memory results. |
+| `DP_SHM_BASE` | — | `/dev/shm`, or `DP_WORKDIR` if there is no writable `/dev/shm` | External mode: base directory for shared-memory results. The run stops if it cannot be created. |
 
 ---
 

@@ -21,9 +21,11 @@ import java.nio.file.Path;
  * still be re-evaluated on every later call, since a later input could still falsify it. No events
  * are written to stdout — the shm directory is the sole record during a live run.
  *
- * <p>Fallback: when DP_SHM_DIR is not set, SHM_EX_DIR/SHM_FAIL_DIR/SHM_CURRENT_DIR are null. In
- * that case results are persisted only via the shutdown-hook sidecar written to DP_INV_DIR (picked
- * up by JavaRunner.appendDpEvents after the JVM exits normally).
+ * <p>Fallback: when DP_SHM_DIR is not set, or its directories cannot be created,
+ * SHM_EX_DIR/SHM_FAIL_DIR/SHM_CURRENT_DIR are null. In that case results are persisted only via the
+ * shutdown-hook sidecar written to DP_INV_DIR (picked up by JavaRunner.appendDpEvents after the JVM
+ * exits normally). Failure events are therefore also kept in memory (FAIL_EVENTS), so the sidecar
+ * reports falsifications whether or not a shm directory exists.
  */
 public final class DpRuntimeWriter {
 
@@ -64,6 +66,9 @@ public final class DpRuntimeWriter {
             + "    public static final java.util.Set<String> SEEN_FAIL =\n"
             + "        java.util.Collections.newSetFromMap(\n"
             + "            new ConcurrentHashMap<String, Boolean>());\n"
+            // --- this process's failure events (id -> JSON), written out by the sidecar ---
+            + "    public static final java.util.Map<String, String> FAIL_EVENTS =\n"
+            + "        new ConcurrentHashMap<String, String>();\n"
             // --- frozen snapshot of SEEN taken right after shm/ex pre-population, before this
             // process evaluates anything itself; this (not the live-growing SEEN) is what the
             // injected guard checks, so a same-run re-execution is never mistaken for a
@@ -130,7 +135,14 @@ public final class DpRuntimeWriter {
             + "                } finally {\n"
             + "                    failS.close();\n"
             + "                }\n"
-            + "            } catch (Exception ignored) {}\n"
+            + "            } catch (Exception e) {\n"
+            // unusable shm directory: use the in-memory sets and the sidecar only
+            + "                exDir = null;\n"
+            + "                failDir = null;\n"
+            + "                currentDir = null;\n"
+            + "                System.err.println(\"[DP] Cannot use DP_SHM_DIR \" + shmBase + \":"
+            + " \" + e);\n"
+            + "            }\n"
             + "        }\n"
             // snapshot SEEN now — before any invariant in this process has run — so later
             // in-run calls to recordExecuted() (which keep adding to SEEN) never leak into what
@@ -149,7 +161,12 @@ public final class DpRuntimeWriter {
             + "                        \"dp-events-\" + java.util.UUID.randomUUID() + \".log\");\n"
             + "                    final StringBuilder sb = new StringBuilder();\n"
             + "                    for (String k : SEEN) {\n"
-            + "                        sb.append(\"INV_EXD:\").append(k).append('\\n');\n"
+            + "                        sb.append(\"INV_EXD:\").append(k).append('\\n"
+            + "');\n"
+            + "                    }\n"
+            + "                    for (String json : FAIL_EVENTS.values()) {\n"
+            + "                        sb.append(json).append('\\n"
+            + "');\n"
             + "                    }\n"
             + "                    if (SHM_FAIL_DIR != null) {\n"
             + "                        try {\n"
@@ -169,7 +186,8 @@ public final class DpRuntimeWriter {
             + "                                                        .StandardCharsets.UTF_8);\n"
             + "                                                if (!content.trim().isEmpty())\n"
             + "                                                    sb.append(content.trim())\n"
-            + "                                                        .append('\\n');\n"
+            + "                                                        .append('\\n"
+            + "');\n"
             + "                                            } catch (Exception __ig) {}\n"
             + "                                        }\n"
             + "                                    });\n"
@@ -184,7 +202,8 @@ public final class DpRuntimeWriter {
             + "                            os = new java.io.FileOutputStream(out, true);\n"
             + "                            os.write(sb.toString().getBytes(\"UTF-8\"));\n"
             + "                        } finally {\n"
-            + "                            if (os != null) try { os.close(); } catch (Throwable t) {}\n"
+            + "                            if (os != null) try { os.close(); } catch (Throwable t)"
+            + " {}\n"
             + "                        }\n"
             + "                    }\n"
             + "                } catch (Throwable __ignore) {}\n"
@@ -200,13 +219,15 @@ public final class DpRuntimeWriter {
             + "            java.util.Collections.newSetFromMap(\n"
             + "                new ConcurrentHashMap<String, Boolean>());\n"
             + "        String f = System.getProperty(\"DP_DISABLED_FILE\");\n"
-            + "        if (f == null || f.trim().isEmpty()) f = System.getenv(\"DP_DISABLED_FILE\");\n"
+            + "        if (f == null || f.trim().isEmpty()) f ="
+            + " System.getenv(\"DP_DISABLED_FILE\");\n"
             + "        if (f != null && !f.trim().isEmpty()) {\n"
             + "            try {\n"
             + "                java.nio.file.Path p = java.nio.file.Paths.get(f);\n"
             + "                if (java.nio.file.Files.exists(p)) {\n"
             + "                    for (String line : java.nio.file.Files.readAllLines(p)) {\n"
-            + "                        if (line != null && !line.trim().isEmpty()) s.add(line.trim());\n"
+            + "                        if (line != null && !line.trim().isEmpty())"
+            + " s.add(line.trim());\n"
             + "                    }\n"
             + "                }\n"
             + "            } catch (Exception ignored) {}\n"
@@ -241,7 +262,11 @@ public final class DpRuntimeWriter {
             + "    }\n"
             // --- recordFailed: write shm/fail/<uuid>.json, no stdout ---
             + "    public static void recordFailed(String uuid, String json) {\n"
-            + "        if (SEEN_FAIL.add(uuid) && SHM_FAIL_DIR != null) {\n"
+            + "        if (!SEEN_FAIL.add(uuid)) return;\n"
+            // one event per line: exception messages may contain line breaks
+            + "        json = json.replace('\\n', ' ').replace('\\r', ' ');\n"
+            + "        FAIL_EVENTS.put(uuid, json);\n"
+            + "        if (SHM_FAIL_DIR != null) {\n"
             + "            try {\n"
             + "                java.nio.file.Files.write(\n"
             + "                    SHM_FAIL_DIR.resolve(uuid + \".json\"),\n"

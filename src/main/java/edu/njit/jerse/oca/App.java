@@ -139,15 +139,15 @@ public final class App {
       System.err.println(
           "Usage:\n"
               + "  Single-root (legacy):\n"
-              + "    java -jar oca.jar <srcRoot> <classpath> <mainClass> [maxK] [-- program args...]\n"
+              + "    java -jar oca.jar <srcRoot> <classpath> <mainClass> [maxK] [-- program"
+              + " args...]\n"
               + "  Split main/test:\n"
-              + "    java -jar oca.jar <mainSrcRoot> <testSrcRoot> "
-              + "<mainClasspath> <testClasspath> <testMainClass> [maxK] [-- program args...]\n"
+              + "    java -jar oca.jar <mainSrcRoot> <testSrcRoot> <mainClasspath> <testClasspath>"
+              + " <testMainClass> [maxK] [-- program args...]\n"
               + "  External-project:\n"
-              + "    java -jar oca.jar --external-project "
-              + "--project-root <projectRoot> --main-src <relMainSrc> "
-              + "[--test-src <relTestSrc>] --runner-script <script.sh> "
-              + "[maxK] [-- program args...]");
+              + "    java -jar oca.jar --external-project --project-root <projectRoot> --main-src"
+              + " <relMainSrc> [--test-src <relTestSrc>] --runner-script <script.sh> [maxK] [--"
+              + " program args...]");
       System.exit(2);
     }
 
@@ -616,7 +616,7 @@ public final class App {
     // --- Phase 3: compile and run ---
 
     final Path runLog;
-    // Set in external-project mode; null in native mode and when /dev/shm is unavailable.
+    // Set in external-project mode; null in native mode.
     Path shmDir = null;
     // Set when BASE_CFG.enableTestFilter() catches a recognized test failure live, as it streams
     // from *any* run (including the very first one) — rather than discovering it only after that
@@ -679,23 +679,10 @@ public final class App {
       long currentStaleCheckMinutes = staleCheckMinutes;
       final long maxStaleCheckMinutes = 10L;
 
-      // Auto-detect shm directory: DP_SHM_BASE env, or /dev/shm if writable
-      {
-        String shmBase = System.getenv("DP_SHM_BASE");
-        if (shmBase != null && !shmBase.isBlank()) {
-          shmDir = Path.of(shmBase).resolve("daikonpp-" + ProcessHandle.current().pid());
-        } else {
-          Path devShm = Path.of("/dev/shm");
-          if (Files.isDirectory(devShm) && Files.isWritable(devShm)) {
-            shmDir = devShm.resolve("daikonpp-" + ProcessHandle.current().pid());
-          }
-        }
-        if (shmDir != null) {
-          System.out.println("[DP] SHM directory: " + shmDir);
-        } else {
-          System.out.println("[DP] SHM not available; using log-only fallback");
-        }
-      }
+      shmDir =
+          createShmDir(
+              System.getenv("DP_SHM_BASE"), Path.of("/dev/shm"), Path.of(BASE_CFG.workDir()));
+      System.out.println("[DP] SHM directory: " + shmDir);
 
       final Set<UUID> staleRemovedIds = new java.util.LinkedHashSet<>();
       final Path staleRecordFile = workProjectRoot.resolve(".daikonpp-stale-removed.txt");
@@ -1287,6 +1274,45 @@ public final class App {
   }
 
   // ----- helpers -----
+
+  /**
+   * Creates the directory through which child JVMs report results.
+   *
+   * <p>Systems without {@code /dev/shm} (e.g. macOS) use an ordinary directory under {@code
+   * workDir}. It is slower, but unlike a log-only fallback it survives killed JVMs and identifies
+   * the candidate that hung.
+   *
+   * @param configuredBase base directory chosen by the user ({@code DP_SHM_BASE}), or null
+   * @param devShm default base directory, used when it is a writable directory
+   * @param workDir base directory to use otherwise
+   * @return the created directory
+   * @throws IOException if the directory cannot be created
+   */
+  static Path createShmDir(
+      @org.checkerframework.checker.nullness.qual.Nullable String configuredBase,
+      Path devShm,
+      Path workDir)
+      throws IOException {
+    Path base;
+    if (configuredBase != null && !configuredBase.isBlank()) {
+      base = Path.of(configuredBase);
+    } else if (Files.isDirectory(devShm) && Files.isWritable(devShm)) {
+      base = devShm;
+    } else {
+      base = workDir;
+    }
+    Path dir = base.resolve("daikonpp-" + ProcessHandle.current().pid()).toAbsolutePath();
+    try {
+      Files.createDirectories(dir);
+    } catch (IOException e) {
+      throw new IOException(
+          "Cannot create the shared-memory results directory "
+              + dir
+              + " (set DP_SHM_BASE to a writable directory)",
+          e);
+    }
+    return dir;
+  }
 
   /**
    * Creates the JavaParser configuration used for every parse: the newest language level, and
