@@ -112,7 +112,7 @@ Booleans accept `1/true/yes/on` and `0/false/no/off`. An unset or unparseable va
 | Environment variable | System property | Default | Purpose |
 |---|---|---|---|
 | `OPENAI_API_KEY` | — | — | Required for real OpenAI calls. |
-| `DP_OPENAI_MODEL` | `dp.openaiModel` | `gpt-4.1` | One of `gpt-4.1`, `gpt-4.1-mini`, `gpt-4o`, `gpt-4o-mini`, `gpt-5`. Any other value falls back to `gpt-4.1-mini`. |
+| `DP_OPENAI_MODEL` | `dp.openaiModel` | `gpt-4.1` | Any OpenAI model name; it is sent to the API unchanged. |
 | `DP_PROMPT_STRATEGY` | `dp.promptStrategy` | `baseline` | `baseline`, `naive`, `fewshot`, `cot`, `stepwise`, `self_refine`, `multi_sample`. |
 | `DP_CONTEXTS` | `dp.contexts` | all | Comma-separated context sections included in prompts: `METHOD_BODY`, `SCOPE`, `METHOD_JAVADOC`, `CLASS_DOC`, `TYPE_DOC`, `CALL_SITE`, `IO_EXAMPLES`, `CALLEE_DOC`. |
 | `DP_CALL_SITES_INDEX` | `dp.callSitesIndex` | — | Index file for `CALL_SITE` context. |

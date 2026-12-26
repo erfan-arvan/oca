@@ -338,26 +338,6 @@ public final class LlmInvariantGenerator {
     return e;
   }
 
-  /** Resolves model name string to a {@link ChatModel}. */
-  private static Optional<ChatModel> resolveModel(@Nullable String maybe) {
-    if (maybe == null || maybe.isBlank()) return Optional.empty();
-    String m = maybe.trim().toLowerCase(Locale.ROOT);
-    switch (m) {
-      case "gpt-4.1":
-        return Optional.of(ChatModel.GPT_4_1);
-      case "gpt-4.1-mini":
-        return Optional.of(ChatModel.GPT_4_1_MINI);
-      case "gpt-4o":
-        return Optional.of(ChatModel.GPT_4O);
-      case "gpt-4o-mini":
-        return Optional.of(ChatModel.GPT_4O_MINI);
-      case "gpt-5":
-        return Optional.of(ChatModel.GPT_5);
-      default:
-        return Optional.of(ChatModel.GPT_4_1_MINI);
-    }
-  }
-
   private static LlmClient buildLlmFromEnv(DpConfig config) {
 
     // ------------------------------
@@ -402,15 +382,8 @@ public final class LlmInvariantGenerator {
       return new LocalLlmClient(config);
     }
 
-    ChatModel model =
-        resolveModel(config.openaiModel())
-            .orElseGet(
-                () -> {
-                  if (config.debug()) {
-                    System.out.println("[DP-LLM] Unknown model, fallback GPT_4_1_MINI");
-                  }
-                  return ChatModel.GPT_4_1_MINI;
-                });
+    // Sent as given, so that a misspelled or unavailable model is an error, not another model.
+    ChatModel model = ChatModel.of(config.openaiModel().trim());
 
     if (!printedModelOnce) {
       printedModelOnce = true;
