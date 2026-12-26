@@ -1,6 +1,7 @@
 package edu.njit.jerse.oca.config;
 
 import edu.njit.jerse.oca.parse.context.ContextKind;
+import edu.njit.jerse.oca.run.HangRecovery;
 import java.nio.file.Path;
 import java.util.EnumSet;
 import java.util.Locale;
@@ -75,6 +76,9 @@ public final class DpConfig {
   private final int staleCheckMinutes;
   private final int maxTimeoutMinutes;
 
+  private final HangRecovery.Fallback hangFallback;
+  private final int hangMaxReruns;
+
   // ---- autofilter pass budget ----
   private final int autofilterMaxModifyPasses;
   private final int autofilterMaxExtraPasses;
@@ -118,6 +122,8 @@ public final class DpConfig {
       int testFilterMethodBatchSize,
       int staleCheckMinutes,
       int maxTimeoutMinutes,
+      HangRecovery.Fallback hangFallback,
+      int hangMaxReruns,
       int autofilterMaxModifyPasses,
       int autofilterMaxExtraPasses,
       boolean llmDryRun,
@@ -157,6 +163,8 @@ public final class DpConfig {
     this.testFilterMethodBatchSize = testFilterMethodBatchSize;
     this.staleCheckMinutes = staleCheckMinutes;
     this.maxTimeoutMinutes = maxTimeoutMinutes;
+    this.hangFallback = hangFallback;
+    this.hangMaxReruns = hangMaxReruns;
     this.autofilterMaxModifyPasses = autofilterMaxModifyPasses;
     this.autofilterMaxExtraPasses = autofilterMaxExtraPasses;
     this.llmDryRun = llmDryRun;
@@ -307,12 +315,19 @@ public final class DpConfig {
     return testFilterMethodBatchSize;
   }
 
-  /**
-   * interval in minutes between stale-invariant checks during external runs (0 = disabled, default
-   * 15)
-   */
+  /** minutes without output after which an external run counts as hung (0 = disabled, default 1) */
   public int staleCheckMinutes() {
     return staleCheckMinutes;
+  }
+
+  /** what to do when a run at its time cap is killed while no invariant is being evaluated */
+  public HangRecovery.Fallback hangFallback() {
+    return hangFallback;
+  }
+
+  /** how many times {@link #hangFallback()} may rerun before the run is reported as incomplete */
+  public int hangMaxReruns() {
+    return hangMaxReruns;
   }
 
   /** hard cap on the run timeout after doubling (default 480 min / 8 h) */
@@ -597,6 +612,17 @@ public final class DpConfig {
     int maxTimeoutMinutes =
         Math.max(1, getInt("dp.maxTimeoutMinutes", "DP_MAX_TIMEOUT_MINUTES", 480, env, file));
 
+    HangRecovery.Fallback hangFallback =
+        HangRecovery.Fallback.parse(
+            firstNonBlank(
+                file.get("dp.hangFallback"),
+                firstNonBlank(
+                    System.getProperty("dp.hangFallback"), env.get("DP_HANG_FALLBACK"), "last"),
+                "last"));
+
+    int hangMaxReruns =
+        Math.max(0, getInt("dp.hangMaxReruns", "DP_HANG_MAX_RERUNS", 20, env, file));
+
     int autofilterMaxModifyPasses =
         Math.max(
             0,
@@ -648,6 +674,8 @@ public final class DpConfig {
         testFilterMethodBatchSize,
         staleCheckMinutes,
         maxTimeoutMinutes,
+        hangFallback,
+        hangMaxReruns,
         autofilterMaxModifyPasses,
         autofilterMaxExtraPasses,
         llmDryRun,
@@ -857,6 +885,8 @@ public final class DpConfig {
     System.out.println("testFilterMethodBatchSize = " + testFilterMethodBatchSize);
     System.out.println("staleCheckMinutes = " + staleCheckMinutes);
     System.out.println("maxTimeoutMinutes = " + maxTimeoutMinutes);
+    System.out.println("hangFallback = " + hangFallback);
+    System.out.println("hangMaxReruns = " + hangMaxReruns);
 
     System.out.println("autofilterMaxModifyPasses = " + autofilterMaxModifyPasses);
     System.out.println("autofilterMaxExtraPasses = " + autofilterMaxExtraPasses);

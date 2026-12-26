@@ -387,6 +387,37 @@ public final class LogParser {
   }
 
   /**
+   * Returns the most recently evaluated invariant, whose UUID is the content of {@code
+   * shmDir/last}, or empty if no evaluation has finished.
+   *
+   * @param shmDir shm directory used for the run
+   * @return the most recently evaluated invariant, if any
+   */
+  public static Optional<UUID> readLastEvaluatedFromShm(Path shmDir) {
+    try {
+      return Optional.of(UUID.fromString(Files.readString(shmDir.resolve("last")).trim()));
+    } catch (IOException | IllegalArgumentException e) {
+      return Optional.empty();
+    }
+  }
+
+  /**
+   * Removes the markers of finished and interrupted evaluations, so that the next run's markers are
+   * its own.
+   *
+   * @param shmDir shm directory used for the run
+   * @throws IOException if a marker cannot be removed
+   */
+  public static void clearEvaluationMarkers(Path shmDir) throws IOException {
+    Files.deleteIfExists(shmDir.resolve("last"));
+    Path currentDir = shmDir.resolve("current");
+    if (!Files.isDirectory(currentDir)) return;
+    try (var s = Files.list(currentDir)) {
+      for (Path marker : (Iterable<Path>) s::iterator) Files.deleteIfExists(marker);
+    }
+  }
+
+  /**
    * Scans instrumented source files for lines commented out due to javac errors. Returns the set of
    * IDs in blocks marked with {@code // [DP] disabled invariant ::}.
    */

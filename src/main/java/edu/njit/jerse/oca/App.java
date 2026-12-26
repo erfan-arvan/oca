@@ -18,6 +18,7 @@ import edu.njit.jerse.oca.results.InvariantMetrics;
 import edu.njit.jerse.oca.results.InvariantRegistry;
 import edu.njit.jerse.oca.results.LogParser;
 import edu.njit.jerse.oca.results.ProjectMethodIndex;
+import edu.njit.jerse.oca.run.HangRecovery;
 import edu.njit.jerse.oca.util.PhaseTimer;
 import java.io.IOException;
 import java.nio.file.FileVisitResult;
@@ -666,9 +667,9 @@ public final class App {
       // deleted after) and added to the disabled list. DISABLED makes every later
       // JVM skip it.
       //
-      // On HARD_TIMEOUT: only disable if readCurrentInvariantFromShm finds a stuck UUID
-      // in shm/current/; if nothing is found (process was between invariant checks) just
-      // rerun with a longer time budget.
+      // On HARD_TIMEOUT: likewise. If shm/current/ is empty (the process was between
+      // invariant checks), rerun with a longer limit; once that is at its cap, HangRecovery
+      // applies DP_HANG_FALLBACK.
       //
       // All disabled UUIDs are recorded in .daikonpp-stale-removed.txt for stats.
       final String fullRunCp = "";
@@ -676,7 +677,9 @@ public final class App {
       final long maxTimeoutMinutes = BASE_CFG.maxTimeoutMinutes();
       final long staleCheckMinutes = BASE_CFG.staleCheckMinutes();
       long currentStaleCheckMinutes = staleCheckMinutes;
-      final long maxStaleCheckMinutes = 10L;
+      final long maxStaleCheckMinutes = Math.max(10L, staleCheckMinutes);
+      final HangRecovery hangRecovery =
+          new HangRecovery(BASE_CFG.hangFallback(), BASE_CFG.hangMaxReruns());
 
       shmDir =
           createShmDir(
@@ -747,73 +750,51 @@ public final class App {
 
         if (result == JavaRunner.RunResult.NORMAL) break;
 
-        // Identify stuck invariant via shm/current/ (written before eval, deleted after).
-        // Fall back to log-based detection if shm not available.
-        Optional<UUID> stuckId =
-            (shmDir != null)
-                ? LogParser.readCurrentInvariantFromShm(shmDir)
-                : LogParser.readLastExecutedId(runLog);
+        boolean stale = result == JavaRunner.RunResult.STALE_KILLED;
+        System.err.println(
+            stale
+                ? "[DP] Stale kill (" + currentStaleCheckMinutes + " min no progress)"
+                : "[DP] Hard timeout (" + currentTimeoutMinutes + " min)");
 
-        if (result == JavaRunner.RunResult.STALE_KILLED) {
-          System.err.println("[DP] Stale kill (" + currentStaleCheckMinutes + " min no progress)");
-          if (stuckId.isPresent()) {
-            System.out.println("[DP] Disabling stuck invariant: " + stuckId.get());
-            JavaRunner.disableInvariant(disabledFile, stuckId.get());
-            // Clean up the current/ marker so next iteration doesn't re-detect it
-            if (shmDir != null) {
-              try {
-                Files.deleteIfExists(shmDir.resolve("current").resolve(stuckId.get().toString()));
-              } catch (IOException ignored) {
-              }
-            }
-            staleRemovedIds.add(stuckId.get());
-            try {
-              Files.writeString(
-                  staleRecordFile,
-                  stuckId.get().toString() + "\n",
-                  java.nio.file.StandardOpenOption.CREATE,
-                  java.nio.file.StandardOpenOption.APPEND);
-            } catch (IOException ignore) {
-            }
-            System.out.println(
-                "[DP] Stale record updated: " + staleRemovedIds.size() + " invariant(s) recorded");
-          } else {
-            System.err.println(
-                "[DP] No stuck invariant identified — rerunning with a longer stale threshold");
-          }
-          currentStaleCheckMinutes = Math.min(currentStaleCheckMinutes * 2, maxStaleCheckMinutes);
-          System.out.println("[DP] Next stale threshold: " + currentStaleCheckMinutes + " min");
+        HangRecovery.Decision decision =
+            hangRecovery.next(
+                LogParser.readCurrentInvariantFromShm(shmDir),
+                stale
+                    ? currentStaleCheckMinutes >= maxStaleCheckMinutes
+                    : currentTimeoutMinutes >= maxTimeoutMinutes,
+                LogParser.readLastEvaluatedFromShm(shmDir),
+                LogParser.readExecutedIdsFromShm(shmDir),
+                readDisabledIds(disabledFile));
+        System.out.println("[DP] " + decision.reason());
 
-        } else { // HARD_TIMEOUT
-          System.err.println("[DP] Hard timeout (" + currentTimeoutMinutes + " min)");
-          if (stuckId.isPresent()) {
-            // A specific invariant was mid-evaluation when the timeout fired — disable it
-            System.out.println("[DP] Disabling stuck invariant: " + stuckId.get());
-            JavaRunner.disableInvariant(disabledFile, stuckId.get());
-            if (shmDir != null) {
-              try {
-                Files.deleteIfExists(shmDir.resolve("current").resolve(stuckId.get().toString()));
-              } catch (IOException ignored) {
-              }
-            }
-            staleRemovedIds.add(stuckId.get());
-            try {
-              Files.writeString(
-                  staleRecordFile,
-                  stuckId.get().toString() + "\n",
-                  java.nio.file.StandardOpenOption.CREATE,
-                  java.nio.file.StandardOpenOption.APPEND);
-            } catch (IOException ignore) {
-            }
-          } else {
-            System.out.println(
-                "[DP] No invariant mid-evaluation at timeout — rerunning with a longer timeout");
+        if (decision.stop()) {
+          System.err.println(
+              ">>> WARNING: test run INCOMPLETE ("
+                  + decision.reason()
+                  + "). Reporting the results collected so far.");
+          break;
+        }
+
+        for (UUID id : decision.disable()) {
+          JavaRunner.disableInvariant(disabledFile, id);
+          staleRemovedIds.add(id);
+          try {
+            Files.writeString(
+                staleRecordFile,
+                id + "\n",
+                java.nio.file.StandardOpenOption.CREATE,
+                java.nio.file.StandardOpenOption.APPEND);
+          } catch (IOException ignore) {
           }
+        }
+        LogParser.clearEvaluationMarkers(shmDir);
+
+        if (!stale) {
           currentTimeoutMinutes = Math.min(currentTimeoutMinutes * 2, maxTimeoutMinutes);
           System.out.println("[DP] Next timeout: " + currentTimeoutMinutes + " min");
-          currentStaleCheckMinutes = Math.min(currentStaleCheckMinutes * 2, maxStaleCheckMinutes);
-          System.out.println("[DP] Next stale threshold: " + currentStaleCheckMinutes + " min");
         }
+        currentStaleCheckMinutes = Math.min(currentStaleCheckMinutes * 2, maxStaleCheckMinutes);
+        System.out.println("[DP] Next stale threshold: " + currentStaleCheckMinutes + " min");
       }
       PhaseTimer.finish("Execution phase", executionPhaseStart);
 

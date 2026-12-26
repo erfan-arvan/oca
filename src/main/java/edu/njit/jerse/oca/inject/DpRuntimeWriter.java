@@ -235,19 +235,23 @@ public final class DpRuntimeWriter {
             + "            } catch (Exception __ignore) {}\n"
             + "        }\n"
             + "    }\n"
-            // --- markCurrent: write shm/current/<uuid> before evaluation ---
+            // --- markCurrent: write shm/current/<uuid>, containing the uuid, before evaluation ---
             + "    public static void markCurrent(String uuid) {\n"
             + "        if (SHM_CURRENT_DIR != null) {\n"
             + "            try {\n"
-            + "                java.nio.file.Files.createFile(SHM_CURRENT_DIR.resolve(uuid));\n"
+            + "                java.nio.file.Files.write(SHM_CURRENT_DIR.resolve(uuid),\n"
+            + "                    uuid.getBytes(java.nio.charset.StandardCharsets.UTF_8));\n"
             + "            } catch (Exception __ignore) {}\n"
             + "        }\n"
             + "    }\n"
-            // --- clearCurrent: remove shm/current/<uuid> after evaluation ---
+            // --- clearCurrent: after evaluation, rename shm/current/<uuid> to shm/last, which
+            // therefore names the most recently evaluated invariant even after a SIGKILL ---
             + "    public static void clearCurrent(String uuid) {\n"
             + "        if (SHM_CURRENT_DIR != null) {\n"
             + "            try {\n"
-            + "                java.nio.file.Files.deleteIfExists(SHM_CURRENT_DIR.resolve(uuid));\n"
+            + "                java.nio.file.Files.move(SHM_CURRENT_DIR.resolve(uuid),\n"
+            + "                    SHM_CURRENT_DIR.resolveSibling(\"last\"),\n"
+            + "                    java.nio.file.StandardCopyOption.ATOMIC_MOVE);\n"
             + "            } catch (Exception __ignore) {}\n"
             + "        }\n"
             + "    }\n"

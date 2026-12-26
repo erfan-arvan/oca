@@ -98,6 +98,26 @@ public class GuardRuntimeTest {
     assertEquals(java.util.Set.of(), LogParser.readFalsifiedIdsFromShm(shm));
   }
 
+  // ---- Hang diagnosis ----
+
+  @Test
+  public void shmNamesTheMostRecentlyEvaluatedInvariant() throws Exception {
+    UUID first = UUID.randomUUID();
+    UUID second = UUID.randomUUID();
+    instrumentChecker(entry(first, "n > 0"), entry(second, "n < 9"));
+
+    run(shm, "1");
+
+    // Guards run in source order, whichever order they were injected in.
+    String code = Files.readString(src.resolve("sample").resolve("Checker.java"));
+    UUID last = code.indexOf(first.toString()) > code.indexOf(second.toString()) ? first : second;
+    assertEquals(java.util.Optional.of(last), LogParser.readLastEvaluatedFromShm(shm));
+    assertEquals(java.util.Optional.empty(), LogParser.readCurrentInvariantFromShm(shm));
+
+    LogParser.clearEvaluationMarkers(shm);
+    assertEquals(java.util.Optional.empty(), LogParser.readLastEvaluatedFromShm(shm));
+  }
+
   // ---- helpers ----
 
   private static InvariantRecord entry(UUID id, String expr) {
