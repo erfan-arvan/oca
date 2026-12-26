@@ -14,8 +14,8 @@ import java.util.List;
  *
  * <p>Currently targets an Ollama-compatible API at {@code /api/generate}.
  *
- * <p>Uses the same response format as the OpenAI client by parsing the returned JSON into {@link
- * LlmInvariantGenerator.InvariantsOut}.
+ * <p>Asks for the same response format as the OpenAI client; {@link InvariantResponseParser}
+ * tolerates common deviations from it.
  */
 public final class LocalLlmClient implements LlmClient {
 
@@ -64,15 +64,8 @@ public final class LocalLlmClient implements LlmClient {
       JsonNode root = mapper.readTree(response.body());
       String raw = root.path("response").asText();
 
-      if (raw == null || raw.isBlank()) {
-        return List.of();
-      }
-
-      // STEP 2: EXACT SAME parsing path as OpenAI
-      LlmInvariantGenerator.InvariantsOut out =
-          mapper.readValue(raw, LlmInvariantGenerator.InvariantsOut.class);
-
-      return out.invariants == null ? List.of() : out.invariants;
+      // STEP 2: extract the invariants
+      return InvariantResponseParser.parse(raw);
 
     } catch (Exception e) {
       throw new IOException("Local LLM call failed", e);
