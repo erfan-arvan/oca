@@ -11,15 +11,16 @@ import java.nio.file.Path;
  *
  * <p>DpRuntime uses /dev/shm (or a configured DP_SHM_DIR) to persist invariant execution and
  * failure events as files so they survive SIGKILL. On JVM startup, existing shm files are loaded
- * into SEEN/SEEN_FAIL, and a frozen snapshot of SEEN's pre-population is kept in SEEN_AT_START. The
- * injected guard skips a checkpoint when: it's in DISABLED (explicitly turned off), or in
- * SEEN_AT_START (a *prior, killed* process already checked it — recovery), or in SEEN_FAIL (this
- * invariant has already been falsified by some input, in this run or a prior one — once refuted,
- * there's nothing left to learn from re-checking it). It deliberately does *not* skip a checkpoint
- * just because SEEN (which keeps growing live all run, for idempotent shm/ex writes and the
- * shutdown-hook sidecar) contains it — an invariant that merely *held* on an earlier call must
- * still be re-evaluated on every later call, since a later input could still falsify it. No events
- * are written to stdout — the shm directory is the sole record during a live run.
+ * into SEEN/SEEN_FAIL. The injected guard skips a checkpoint only when it's in DISABLED (explicitly
+ * turned off) or in SEEN_FAIL (already falsified by some input, in this process or an earlier one —
+ * once refuted, there's nothing left to learn from re-checking it).
+ *
+ * <p>It deliberately does <em>not</em> skip a checkpoint because SEEN contains it. An invariant
+ * that merely held so far, whether earlier in this process or in another process of the same run
+ * (test suites often use several JVMs), must still be evaluated on later calls, since a later input
+ * could still falsify it. SEEN only makes the shm/ex writes idempotent and feeds the shutdown-hook
+ * sidecar. No events are written to stdout — the shm directory is the sole record during a live
+ * run.
  *
  * <p>Fallback: when DP_SHM_DIR is not set, or its directories cannot be created,
  * SHM_EX_DIR/SHM_FAIL_DIR/SHM_CURRENT_DIR are null. In that case results are persisted only via the
@@ -69,11 +70,6 @@ public final class DpRuntimeWriter {
             // --- this process's failure events (id -> JSON), written out by the sidecar ---
             + "    public static final java.util.Map<String, String> FAIL_EVENTS =\n"
             + "        new ConcurrentHashMap<String, String>();\n"
-            // --- frozen snapshot of SEEN taken right after shm/ex pre-population, before this
-            // process evaluates anything itself; this (not the live-growing SEEN) is what the
-            // injected guard checks, so a same-run re-execution is never mistaken for a
-            // previous, killed process having already checked it ---
-            + "    public static final java.util.Set<String> SEEN_AT_START;\n"
             // --- re-entrancy guard (per-thread) ---
             + "    public static final ThreadLocal<AtomicBoolean> GUARD =\n"
             + "        new ThreadLocal<AtomicBoolean>() {\n"
@@ -101,7 +97,7 @@ public final class DpRuntimeWriter {
             + "                java.nio.file.Files.createDirectories(exDir);\n"
             + "                java.nio.file.Files.createDirectories(failDir);\n"
             + "                java.nio.file.Files.createDirectories(currentDir);\n"
-            // pre-populate SEEN from existing ex/ files (SIGKILL recovery)
+            // pre-populate SEEN from existing ex/ files
             + "                final java.nio.file.Path fEx = exDir;\n"
             + "                java.util.stream.Stream<java.nio.file.Path> exS =\n"
             + "                    java.nio.file.Files.list(fEx);\n"
@@ -144,11 +140,6 @@ public final class DpRuntimeWriter {
             + " \" + e);\n"
             + "            }\n"
             + "        }\n"
-            // snapshot SEEN now — before any invariant in this process has run — so later
-            // in-run calls to recordExecuted() (which keep adding to SEEN) never leak into what
-            // the guard treats as \"already checked by a previous process\"
-            + "        SEEN_AT_START = java.util.Collections.unmodifiableSet(\n"
-            + "            new java.util.HashSet<String>(SEEN));\n"
             // register shutdown-hook sidecar fallback (fires only when JVM exits normally)
             + "        Runtime.getRuntime().addShutdownHook(new Thread(new Runnable() {\n"
             + "            public void run() {\n"

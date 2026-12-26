@@ -690,11 +690,9 @@ public final class TestInvariantFilter {
    * slow/hung spot elsewhere in the suite proves nothing about whether {@code target} reproduces
    * under this configuration, so one inconclusive kill must not be recorded as "no reproduction".
    * {@code shmDir} is reset once, before the first attempt, and deliberately <em>not</em> reset
-   * between retries of this same trial: every retry keeps the same enabled/disabled set, so an
-   * invariant that already fired safely in an earlier attempt staying memoized as {@code SEEN} (and
-   * so skipped, inert, on the retry) changes nothing about what this trial is testing — it's the
-   * same mechanism (shm never reset across iterations) that lets the main pipeline's own recovery
-   * loop get past a stale point a single cold attempt can't.
+   * between retries of this same trial: every retry keeps the same enabled/disabled set, and an
+   * invariant falsified in an earlier attempt stays skipped, as in the main pipeline's own recovery
+   * loop.
    *
    * @return true if the target failure reproduced with this configuration
    */
@@ -781,15 +779,14 @@ public final class TestInvariantFilter {
    * Runs one trial configuration, retrying on an inconclusive kill (stale/hard-timeout) up to
    * {@link #MAX_TRIAL_STALE_RETRIES} times — see {@link #testConfig} for why. {@code shmDir} is
    * <em>not</em> reset between attempts here (the caller already reset it once, before the first
-   * attempt): every retry keeps the same {@code disabledFile}, so accumulating {@code SEEN} state
-   * across retries only ever makes an already-proven-safe invariant inert on a later attempt,
-   * exactly like the main pipeline's own recovery loop.
+   * attempt): every retry keeps the same {@code disabledFile}, and invariants falsified in an
+   * earlier attempt stay skipped, exactly like the main pipeline's own recovery loop.
    *
    * <p>On each inconclusive kill, the invariant that was actually stuck (per {@code shm/current/})
    * is identified and permanently disabled — in {@code disabledFile} for this trial's own next
    * attempt, and in {@code globalDisabled} for every later trial and round in this call — instead
-   * of being merely reruled-on via SEEN memoization. This mirrors {@code App}'s own recovery loop,
-   * which never rewaits on the same stuck invariant twice.
+   * of being waited on again. This mirrors {@code App}'s own recovery loop, which never rewaits on
+   * the same stuck invariant twice.
    */
   private static MonitorResult runTrialWithRetries(
       int trialNum,
@@ -872,9 +869,7 @@ public final class TestInvariantFilter {
               + ": inconclusive ("
               + mr.runResult
               + ") — retrying this same configuration"
-              + (stuckId.isPresent()
-                  ? " with " + stuckId.get() + " now disabled"
-                  : " (shm not reset, so anything that already fired safely stays memoized)")
+              + (stuckId.isPresent() ? " with " + stuckId.get() + " now disabled" : "")
               + " with stale threshold "
               + staleBudget.minutes
               + " min");
@@ -910,8 +905,7 @@ public final class TestInvariantFilter {
       }
     } else {
       System.out.println(
-          "[DP-TEST-FILTER] Inconclusive kill but no stuck invariant found in shm/current/ — "
-              + "SEEN pre-population will still skip already-checked invariants on retry");
+          "[DP-TEST-FILTER] Inconclusive kill but no stuck invariant found in shm/current/");
     }
     return stuckId;
   }

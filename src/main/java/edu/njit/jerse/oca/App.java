@@ -659,17 +659,16 @@ public final class App {
       //
       // Shm-based invariant tracking: each child JVM receives DP_SHM_DIR pointing to a
       // shared-memory directory. Execution events are written as files (shm/ex/<uuid>)
-      // and survive SIGKILL. On JVM restart, DpRuntime pre-populates SEEN from shm/ex/
-      // so already-checked invariants are skipped without re-evaluation.
+      // and survive SIGKILL. A later JVM skips only falsified and disabled invariants; the
+      // others are evaluated again, since a new process may see inputs that falsify them.
       //
       // On STALE_KILLED: the stuck UUID is read from shm/current/ (written before eval,
-      // deleted after) and added to the disabled list. Since it's also in shm/ex/ the
-      // SEEN guard would skip it anyway, but DISABLED ensures it's skipped even if shm
-      // is unavailable on a future run.
+      // deleted after) and added to the disabled list. DISABLED makes every later
+      // JVM skip it.
       //
       // On HARD_TIMEOUT: only disable if readCurrentInvariantFromShm finds a stuck UUID
       // in shm/current/; if nothing is found (process was between invariant checks) just
-      // rerun — SEEN pre-population ensures the suite makes forward progress.
+      // rerun with a longer time budget.
       //
       // All disabled UUIDs are recorded in .daikonpp-stale-removed.txt for stats.
       final String fullRunCp = "";
@@ -780,8 +779,7 @@ public final class App {
                 "[DP] Stale record updated: " + staleRemovedIds.size() + " invariant(s) recorded");
           } else {
             System.err.println(
-                "[DP] No stuck invariant identified — SEEN pre-population will skip "
-                    + "already-checked invariants on rerun");
+                "[DP] No stuck invariant identified — rerunning with a longer stale threshold");
           }
           currentStaleCheckMinutes = Math.min(currentStaleCheckMinutes * 2, maxStaleCheckMinutes);
           System.out.println("[DP] Next stale threshold: " + currentStaleCheckMinutes + " min");
@@ -808,10 +806,8 @@ public final class App {
             } catch (IOException ignore) {
             }
           } else {
-            // Timeout between invariant checks: SEEN pre-population ensures the suite
-            // makes forward progress without disabling any invariant
             System.out.println(
-                "[DP] No invariant mid-evaluation at timeout — rerunning with SEEN recovery");
+                "[DP] No invariant mid-evaluation at timeout — rerunning with a longer timeout");
           }
           currentTimeoutMinutes = Math.min(currentTimeoutMinutes * 2, maxTimeoutMinutes);
           System.out.println("[DP] Next timeout: " + currentTimeoutMinutes + " min");

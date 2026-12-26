@@ -68,6 +68,22 @@ public class GuardRuntimeTest {
     assertEquals(java.util.Set.of(wrong), LogParser.readFalsifiedIds(mergedSidecars()));
   }
 
+  // ---- Several JVMs in one run ----
+
+  @Test
+  public void laterJvmStillEvaluatesInvariantsThatHeldEarlier() throws Exception {
+    UUID wrong = UUID.randomUUID();
+    UUID right = UUID.randomUUID();
+    instrumentChecker(entry(wrong, "n < 3"), entry(right, "n > 0"));
+
+    run(shm, "1");
+    assertEquals(java.util.Set.of(), LogParser.readFalsifiedIdsFromShm(shm));
+    run(shm, "5");
+
+    assertEquals(java.util.Set.of(wrong), LogParser.readFalsifiedIdsFromShm(shm));
+    assertEquals(java.util.Set.of(wrong, right), LogParser.readExecutedIdsFromShm(shm));
+  }
+
   // ---- helpers ----
 
   private static InvariantRecord entry(UUID id, String expr) {
