@@ -187,7 +187,17 @@ public final class LlmInvariantGenerator {
       List<InvariantsOut.Item> items;
       try {
         items = llm.complete(system, user);
+        stats.llmRequests.recordAnswer();
       } catch (Exception ex) {
+        if (Thread.currentThread().isInterrupted() || isInterruption(ex)) {
+          // The LLM phase ended before this request did.
+          Thread.currentThread().interrupt();
+        } else {
+          stats.llmRequests.recordFailure(ex);
+          if (config.debug()) {
+            System.err.println("[DP-LLM] request failed: " + point.elementId() + " → " + ex);
+          }
+        }
         return List.of();
       }
 
@@ -285,6 +295,18 @@ public final class LlmInvariantGenerator {
   // =====================================================================
   // Utilities and environment configuration
   // =====================================================================
+
+  /** Whether a request ended because its thread was interrupted, rather than by a timeout. */
+  private static boolean isInterruption(Throwable t) {
+    for (Throwable c = t; c != null; c = c.getCause()) {
+      if (c instanceof InterruptedException) return true;
+      // OkHttp also uses InterruptedIOException for timeouts, with other messages.
+      if (c instanceof java.io.InterruptedIOException && "interrupted".equals(c.getMessage())) {
+        return true;
+      }
+    }
+    return false;
+  }
 
   private static Optional<String> parseableExpression(String expr) {
     if (expr == null || expr.isBlank()) return Optional.empty();

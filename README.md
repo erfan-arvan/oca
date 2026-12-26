@@ -119,7 +119,7 @@ Booleans accept `1/true/yes/on` and `0/false/no/off`. An unset or unparseable va
 | `DP_IO_EXAMPLES_INDEX` | `dp.ioExamplesIndex` | — | Index file for `IO_EXAMPLES` context. |
 | `DP_LLM_CASSETTES` | `dp.llmCassettes` | — | Cassette directory of recorded LLM responses (see [LLM backends](#llm-backends)). |
 | `DP_DISABLE_REAL_LLM` | `dp.disableRealLlm` | `false` | With cassettes: replay only, never call the LLM. |
-| `DP_LLM_TOTAL_TIMEOUT_SEC` | `dp.llmTotalTimeoutSec` | `180` | Deadline for the **whole** LLM phase. Points not answered by then get no candidates. Raise it for large projects. |
+| `DP_LLM_TOTAL_TIMEOUT_SEC` | `dp.llmTotalTimeoutSec` | `180` | Deadline for the **whole** LLM phase. Points not answered by then get no candidates. Raise it for large projects or slow models, or set `0` for no deadline. |
 | `DP_LLM_POLL_STEP_MS` | `dp.llmPollStepMs` | `1500` | Progress-report interval during the LLM phase. |
 | `DP_LLM_DRY_RUN` | `dp.llmDryRun` | `false` | Build and count prompts only (see [Dry run](#dry-run-token-and-cost-estimate)). |
 | `DP_LLM_PRICE_INPUT_PER_M` | `dp.llmPriceInputPerM` | — | USD per 1M input tokens, for the dry-run cost estimate. |
@@ -264,6 +264,7 @@ The console shows:
 
 - the config summary;
 - the number of program points;
+- the number of answered, failed and unfinished LLM requests, with the most frequent failure reasons (Oca stops if every request fails);
 - LLM progress and the filter breakdown (how many candidates were dropped by each step);
 - injection, compilation and run summaries;
 - the results.

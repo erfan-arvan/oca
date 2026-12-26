@@ -10,6 +10,7 @@ import edu.njit.jerse.oca.inject.DpRuntimeWriter;
 import edu.njit.jerse.oca.inject.FileWriteCoordinator;
 import edu.njit.jerse.oca.inject.JavaParserInjector;
 import edu.njit.jerse.oca.llm.LlmInvariantGenerator;
+import edu.njit.jerse.oca.llm.LlmRequestStats;
 import edu.njit.jerse.oca.model.*;
 import edu.njit.jerse.oca.parse.JavaProjectScanner;
 import edu.njit.jerse.oca.parse.context.ContextKind;
@@ -101,6 +102,7 @@ public final class App {
       java.util.concurrent.ConcurrentHashMap.newKeySet();
 
   public static final class FilterStats {
+    public final LlmRequestStats llmRequests = new LlmRequestStats();
     public final AtomicLong rawFromLlm = new AtomicLong();
     public final AtomicLong dropEmpty = new AtomicLong();
     public final AtomicLong dropParse = new AtomicLong();
@@ -465,9 +467,12 @@ public final class App {
 
     final long totalTimeoutSec = BASE_CFG.llmTotalTimeoutSec();
     final long pollStepMs = BASE_CFG.llmPollStepMs();
-    final long deadlineNs = System.nanoTime() + TimeUnit.SECONDS.toNanos(totalTimeoutSec);
+    // 0 (or less) means no deadline
+    final long budgetNs =
+        totalTimeoutSec <= 0 ? Long.MAX_VALUE : TimeUnit.SECONDS.toNanos(totalTimeoutSec);
+    final long startNs = System.nanoTime();
     while (received < submitted) {
-      long remainingNs = deadlineNs - System.nanoTime();
+      long remainingNs = budgetNs - (System.nanoTime() - startNs);
       if (remainingNs <= 0) {
         System.err.println(
             "LLM phase timed out; proceeding with completed tasks: " + received + "/" + submitted);
@@ -484,9 +489,10 @@ public final class App {
                 + received
                 + "/"
                 + submitted
-                + " done ("
-                + TimeUnit.NANOSECONDS.toSeconds(remainingNs)
-                + "s left)");
+                + " done"
+                + (totalTimeoutSec <= 0
+                    ? ""
+                    : " (" + TimeUnit.NANOSECONDS.toSeconds(remainingNs) + "s left)"));
         continue;
       }
 
@@ -528,6 +534,16 @@ public final class App {
       }
       System.out.println(">>> LLM DRY RUN finished; injection, compilation and tests skipped.");
       return;
+    }
+
+    filterStats.llmRequests.print(System.out, submitted);
+    if (filterStats.llmRequests.failed() > 0 && !BASE_CFG.disableRealLlm()) {
+      if (filterStats.llmRequests.answered() == 0) {
+        throw new IllegalStateException(
+            "All LLM requests failed; see the reasons above. No candidates to check.");
+      }
+      System.err.println(
+          ">>> WARNING: " + filterStats.llmRequests.failed() + " LLM request(s) failed.");
     }
 
     long passedLlm =

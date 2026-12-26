@@ -1,6 +1,7 @@
 package edu.njit.jerse.oca.e2e;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.databind.JsonNode;
@@ -34,6 +35,7 @@ public class FakeLlmPipelineTest {
   private HttpServer server;
   private Path project;
   private volatile List<String> candidates = List.of();
+  private volatile int status = 200;
 
   @BeforeEach
   void setUp() throws IOException {
@@ -48,7 +50,7 @@ public class FakeLlmPipelineTest {
           byte[] body =
               JSON.writeValueAsBytes(
                   Map.of("response", answer(target ? candidates : List.<String>of())));
-          exchange.sendResponseHeaders(200, body.length);
+          exchange.sendResponseHeaders(status, body.length);
           exchange.getResponseBody().write(body);
           exchange.close();
         });
@@ -109,6 +111,15 @@ public class FakeLlmPipelineTest {
         Map.of("bump(n)", "DISABLED", "n < 3", "FALSIFIED", "n > 0", "HELD"),
         runPipeline("java -cp out sample.Checker 1 5"));
     assertTrue(Files.exists(tmp.resolve("daikonpp_outcomes_before_test_filter.jsonl")));
+  }
+
+  @Test
+  public void runFailsWhenEveryLlmRequestFails() {
+    status = 500;
+    IllegalStateException e =
+        assertThrows(
+            IllegalStateException.class, () -> runPipeline("java -cp out sample.Checker 1"));
+    assertTrue(e.getMessage().contains("All LLM requests failed"));
   }
 
   // ---- helpers ----
