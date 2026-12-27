@@ -22,6 +22,7 @@ import edu.njit.jerse.oca.results.ProjectMethodIndex;
 import edu.njit.jerse.oca.run.HangRecovery;
 import edu.njit.jerse.oca.util.PhaseTimer;
 import java.io.IOException;
+import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -1624,7 +1625,7 @@ public final class App {
    * @return path to the newly created working copy
    * @throws IOException if copying fails
    */
-  private static Path prepareWorkingCopy(Path userSrcRoot, DpConfig BASE_CFG) throws IOException {
+  static Path prepareWorkingCopy(Path userSrcRoot, DpConfig BASE_CFG) throws IOException {
     String base = BASE_CFG.workDir();
     Path baseDir = Path.of(base).toAbsolutePath().normalize();
     Files.createDirectories(baseDir);
@@ -1634,7 +1635,16 @@ public final class App {
             .withZone(java.time.ZoneId.systemDefault())
             .format(java.time.Instant.now());
 
+    // Runs that start in the same second must not share a copy; creating a directory is atomic.
     Path workRoot = baseDir.resolve("project-" + stamp);
+    for (int i = 2; ; i++) {
+      try {
+        Files.createDirectory(workRoot);
+        break;
+      } catch (FileAlreadyExistsException e) {
+        workRoot = baseDir.resolve("project-" + stamp + "-" + i);
+      }
+    }
 
     copyTree(userSrcRoot, workRoot);
     System.out.println(">>> Working project copy created at: " + workRoot);
