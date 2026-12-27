@@ -182,7 +182,7 @@ Rules (`<RULE>` / `<Rule>`):
 - **Record and replay.** Set `DP_LLM_CASSETTES=<dir>`.
   Each response is looked up by a hash of the exact system and user text, the model, and its settings (`llmSettings` in the config summary). A recorded response is replayed; otherwise the LLM is called and the response is recorded.
   To repeat an experiment, set `DP_LLM_REPETITION` to a different value (e.g. `1` to `5`) for each run. Otherwise the later runs replay the responses of the first, unless their seeds differ.
-  Recordings made by earlier versions of Oca are keyed by the prompt alone. They are used with `DP_DISABLE_REAL_LLM=1`, or with `DP_LLM_CASSETTE_KEY=prompt`, which ignores the model, its settings, and the repetition.
+  Recordings made by earlier versions of Oca are keyed by the prompt alone. They are used only with `DP_LLM_CASSETTE_KEY=prompt`, which ignores the model, its settings, and the repetition.
   Add `DP_DISABLE_REAL_LLM=1` to replay only: then no API key is needed, and points without a recorded response get no candidates.
   Any change to a prompt (strategy, contexts, `maxK`, source text) changes its key.
 - **Other servers.** Set `DP_LLM_PROVIDER=local` and choose the protocol with `DP_LLM_LOCAL_BACKEND`:
@@ -351,6 +351,7 @@ src/test/cassettes/      # recorded LLM responses for offline replay
 |---|---|---|
 | `mainClass` | `com.example.Main` | main class (native mode) |
 | `maxK` | `5` | max invariants per program point |
+| `requiredVerdicts` | — | verdicts that at least one invariant of the case must have (e.g. `["FALSIFIED"]`) |
 | `execMode` | — | `"external"` runs the case in external-project mode |
 | `command` | — | runner command; its last element is the runner script (e.g. `["bash", "run.sh"]`) |
 | `dp` | — | object of settings, each applied as `-Ddp.<key>=<value>`; arrays are joined with commas (e.g. `{"contexts": ["METHOD_BODY","SCOPE"], "promptStrategy": "fewshot"}`) |
@@ -366,29 +367,25 @@ Other keys are ignored.
 ./gradlew e2e         # only the E2E suite
 ```
 
-Gradle sets, for both tasks:
-- `DP_DISABLE_REAL_LLM=1`
-- `DP_LLM_CASSETTES=src/test/cassettes` (unless `DP_LLM_CASSETTES` is already set in your environment)
+The tests replay the recordings in `src/test/cassettes` and never call the LLM. They ignore `DP_*` settings of the shell, such as a loaded `llm.env`; the settings of a case are in its `config.json`.
 
-`PipelineE2ETest` can be limited to some cases with the system property `dp.cases=caseA,caseB`. Gradle does **not** currently forward `-Ddp.cases=...` from the command line to the test JVM, so `./gradlew e2e -Ddp.cases=...` still runs every case.
+A case fails if its candidates or the verdict of any candidate changed, or if an LLM request has no recorded answer for the configured model and settings.
+
+To run only some cases, use `./gradlew e2e -Pcases=caseA,caseB`.
 
 ---
 
 ## Recording snapshots (real LLM calls)
 
-The provided scripts rebuild the jar (without tests), enable real LLM calls, rebuild the expected outputs and add new cassettes:
-
 ```bash
-# Record a single case
+# Record one or more cases
 ./scripts/record_one.sh 00-baseline
 
 # Record all cases that have input/
 ./scripts/record_all.sh
 ```
 
-They need `OPENAI_API_KEY`.
-
-**Limitation:** the scripts read only `mainClass` and `maxK` from `config.json`, and always run in native mode. Settings under `dp` and `execMode`/`command` are **not** applied. Cases that use them (e.g. `00-baseline`, `02-external-command`, `05-context-test`) would be recorded with different settings than the test replays with.
+The scripts need `OPENAI_API_KEY`. They run each case through the same test code, with the same `config.json`, so a case is recorded exactly as it is replayed. Nothing is saved to `expected/` if a request fails. Prompts that are already recorded for the same model and settings are not sent again; to get new answers, delete their cassettes first.
 
 Outputs:
 - `expected/registry.jsonl` and `expected/outcomes.jsonl`
@@ -417,7 +414,6 @@ Commit both after verifying the results.
 
 ## Troubleshooting
 
-- **`DP_LLM_CASSETTES dir missing or unreadable`:** create it with `mkdir -p src/test/cassettes`.
 - **Many points without candidates in a large project:** the LLM phase hit `DP_LLM_TOTAL_TIMEOUT_SEC` (default 180 s); raise it.
 - **Empty outcomes in a test:** make sure the run writes to the expected `dp.outcomes` path.
 - **Unexpected E2E diffs after prompt or code changes:** prompts changed, so their cassette keys changed. Re-record the affected cases and commit the updated snapshots.

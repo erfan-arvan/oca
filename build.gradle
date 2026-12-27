@@ -62,6 +62,17 @@ dependencies {
 
 // In build.gradle
 
+// Results must not depend on the Oca settings of the shell, e.g. a loaded llm.env.
+tasks.withType(Test).configureEach {
+    if (System.getenv("DP_E2E_REAL_LLM") != "1") {
+        environment = environment.findAll { !it.key.startsWith("DP_") }
+    }
+    if (project.hasProperty("cases")) {
+        systemProperty "dp.cases", project.property("cases")
+    }
+    testLogging.exceptionFormat = "full"
+}
+
 tasks.test {
     useJUnitPlatform()
 
@@ -70,13 +81,7 @@ tasks.test {
         showStandardStreams = true
     }
 
-    // Prefer repo-stable cassettes under src/test/cassettes.
-    def cassetteDir = providers
-            .environmentVariable("DP_LLM_CASSETTES")
-            .orElse("$projectDir/src/test/cassettes")
-            .get()
-
-    environment "DP_LLM_CASSETTES", cassetteDir
+    environment "DP_LLM_CASSETTES", "$projectDir/src/test/cassettes"
     environment "DP_DISABLE_REAL_LLM", "1"   // offline, pure replay
 
     // Pass through any -Dregenerate.baseline=true flag for baseline regeneration
@@ -94,13 +99,21 @@ tasks.register("e2e", Test) {
 }
 
 tasks.named("e2e").configure {
-    def cassetteDir = providers
-            .environmentVariable("DP_LLM_CASSETTES")
-            .orElse("$projectDir/src/test/cassettes")
-            .get()
-
-    environment "DP_LLM_CASSETTES", cassetteDir
+    environment "DP_LLM_CASSETTES", "$projectDir/src/test/cassettes"
     environment "DP_DISABLE_REAL_LLM", "1"
+}
+
+// Runs the E2E cases with real LLM calls and saves the results; used by scripts/record_*.sh
+tasks.register("recordE2e", Test) {
+    useJUnitPlatform()
+    include "**/PipelineE2ETest.class"
+    environment "DP_LLM_CASSETTES", "$projectDir/src/test/cassettes"
+    systemProperty "dp.e2eRecord", "true"
+    outputs.upToDateWhen { false }
+    testLogging {
+        events "passed", "failed"
+        showStandardStreams = true
+    }
 }
 
 

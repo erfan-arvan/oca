@@ -1,0 +1,5 @@
+{
+  "mainClass": "com.example.Discount",
+  "maxK": 5,
+  "requiredVerdicts": ["FALSIFIED", "HELD"]
+}

@@ -88,18 +88,9 @@ EOF
 echo "=> Wrote config.json:"
 cat "$CASE_DIR/config.json"
 
-echo "=> Priming expected snapshot (using cassettes if present)"
-# You can flip this to 0 to hit the real LLM and generate cassettes.
-export DP_LLM_CASSETTES="${DP_LLM_CASSETTES:-src/test/cassettes}"
-export DP_DISABLE_REAL_LLM="${DP_DISABLE_REAL_LLM:-1}"
-
-# Run only this one case by passing a filter property the test understands.
-./gradlew -q test -Ddp.updateSnapshots=true -Ddp.onlyCase="$NN-$CASE_NAME" --tests "*PipelineE2ETest.*"
-
 echo
-echo "✅ Done."
 echo "Case directory:"
 echo "  $CASE_DIR"
-echo "You can now run:"
-echo "  DP_DISABLE_REAL_LLM=1 ./gradlew test --tests \"*PipelineE2ETest.*\""
-
+echo "Record it with real LLM calls (needs OPENAI_API_KEY), then replay it:"
+echo "  ./scripts/record_one.sh $NN-$CASE_NAME"
+echo "  ./gradlew e2e -Pcases=$NN-$CASE_NAME"
