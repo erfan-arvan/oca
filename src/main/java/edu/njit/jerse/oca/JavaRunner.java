@@ -610,33 +610,21 @@ public final class JavaRunner {
         disabledFile,
         shmDir,
         targetFailure,
-        false,
         null);
   }
 
   /**
    * Full form of {@link #runExternalScript}, supporting real-time test-failure detection — as an
    * addition to the existing async output reader and stale-detector, not a separate implementation
-   * — in two modes:
+   * — in two ways: {@code targetFailure} kills the run the instant a line reproduces that
+   * <em>same</em> failure (see {@link TestFailureLogParser#isSameFailure}), and {@code
+   * failureListener} is told about every recognized failure while the run continues.
    *
-   * <ul>
-   *   <li>{@code targetFailure} non-null: kill the instant a line reproduces that <em>same</em>
-   *       failure (see {@link TestFailureLogParser#isSameFailure}) — used once a specific failure
-   *       is already known (e.g. delta-debugging trials).
-   *   <li>{@code detectAnyFailure} true (with {@code targetFailure} null): kill the instant any
-   *       recognized failure format is seen — used when no specific failure is known yet (e.g. the
-   *       very first run of the suite), so a failure is caught online rather than only after the
-   *       run finishes and its log is scanned after the fact.
-   * </ul>
-   *
-   * Either mode reuses the exact same stale-detector and hard-timeout machinery as every other run
-   * — every rerun (trial or original) gets identical stuck-invariant recovery.
+   * <p>Both reuse the exact same stale-detector and hard-timeout machinery as every other run —
+   * every rerun (trial or original) gets identical stuck-invariant recovery.
    *
    * @param targetFailure the specific failure to watch for, or null
-   * @param detectAnyFailure if true (and {@code targetFailure} is null), kill on the first
-   *     recognized failure of any format
-   * @param matchedFailureOut if non-null, populated with the failure that triggered the kill (only
-   *     meaningful when the result is {@link RunResult#TEST_FAILURE_KILLED})
+   * @param failureListener called with each recognized failure as it is printed, or null
    */
   public static RunResult runExternalScript(
       Path script,
@@ -648,9 +636,7 @@ public final class JavaRunner {
       @Nullable Path disabledFile,
       @Nullable Path shmDir,
       TestFailureLogParser.@Nullable FailureMatch targetFailure,
-      boolean detectAnyFailure,
-      java.util.concurrent.atomic.@Nullable AtomicReference<TestFailureLogParser.FailureMatch>
-          matchedFailureOut)
+      java.util.function.@Nullable Consumer<TestFailureLogParser.FailureMatch> failureListener)
       throws IOException, InterruptedException {
 
     if (!Files.isRegularFile(script)) {
@@ -793,27 +779,23 @@ public final class JavaRunner {
                   w.flush();
                   lineNumber++;
 
-                  if (targetFailure != null || detectAnyFailure) {
-                    int ln = lineNumber;
-                    TestFailureLogParser.matchLine(line, ln)
-                        .filter(
-                            m ->
-                                targetFailure != null
-                                    ? TestFailureLogParser.isSameFailure(targetFailure, m)
-                                    : true)
-                        .ifPresent(
-                            m -> {
-                              testFailureKilled.set(true);
-                              if (matchedFailureOut != null) {
-                                matchedFailureOut.set(m);
-                              }
-                              try {
-                                w.write("\n[DP] Test failure detected online — killing runner\n");
-                                w.flush();
-                              } catch (IOException ignored) {
-                              }
-                              killProcessTree(p);
-                            });
+                  if (targetFailure != null || failureListener != null) {
+                    Optional<TestFailureLogParser.FailureMatch> match =
+                        TestFailureLogParser.matchLine(line, lineNumber);
+                    if (match.isPresent() && failureListener != null) {
+                      failureListener.accept(match.get());
+                    }
+                    if (match.isPresent()
+                        && targetFailure != null
+                        && TestFailureLogParser.isSameFailure(targetFailure, match.get())) {
+                      testFailureKilled.set(true);
+                      try {
+                        w.write("\n[DP] Test failure detected online — killing runner\n");
+                        w.flush();
+                      } catch (IOException ignored) {
+                      }
+                      killProcessTree(p);
+                    }
                     if (testFailureKilled.get()) break;
                   }
                 }

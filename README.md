@@ -168,8 +168,10 @@ Rules (`<RULE>` / `<Rule>`):
 | `DP_HANG_FALLBACK` | `dp.hangFallback` | `last` | External mode: what to do when a run at its time cap is killed while no guard is being evaluated. `last` disables the most recently evaluated guard and reruns, `all` disables every guard evaluated so far and reruns, `stop` reports the results collected so far. |
 | `DP_HANG_MAX_RERUNS` | `dp.hangMaxReruns` | `20` | External mode: how often `DP_HANG_FALLBACK` may rerun before Oca stops and reports an incomplete run. |
 | `DP_MAX_TIMEOUT_MINUTES` | `dp.maxTimeoutMinutes` | `480` | External mode: upper bound for the per-run timeout (starts at 60 min, doubled on retries). |
-| `DP_TEST_FILTER` | `dp.testFilter` | `false` | External mode: find and disable candidates that make tests fail (delta debugging). |
+| `DP_TEST_FILTER` | `dp.testFilter` | `false` | External mode: find and disable candidates that make tests fail (delta debugging). Tests that also fail without the candidates are ignored. |
 | `DP_TEST_FILTER_METHOD_BATCH_SIZE` | `dp.testFilterMethodBatchSize` | `1` | Currently unused by the delta-debugging test filter. |
+| `DP_TEST_FILTER_MAX_ROUNDS` | `dp.testFilterMaxRounds` | `20` | How many sets of candidates the test filter may search for and disable. |
+| `DP_TEST_FILTER_MAX_TRIALS` | `dp.testFilterMaxTrials` | `100` | How many trials one search may take. At the limit, all candidates still under suspicion are disabled. |
 | `DP_SHM_BASE` | — | `/dev/shm`, or `DP_WORKDIR` if there is no writable `/dev/shm` | External mode: base directory for shared-memory results. The run stops if it cannot be created. |
 
 ---

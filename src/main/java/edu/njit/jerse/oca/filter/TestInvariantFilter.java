@@ -7,63 +7,33 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.util.*;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.*;
+import org.checkerframework.checker.nullness.qual.Nullable;
 
 /**
- * Test-based invariant filtering that removes invariants causing test failures.
+ * Disables the invariants that make tests fail, which are taken to have side effects.
  *
- * <p>Strategy: failures are caught <em>online</em>, as a run's output streams, starting from the
- * very first run of the suite — not discovered after the fact by scanning a completed log. The
- * caller (see {@code App}'s main recovery loop) watches every run in real time for any recognized
- * {@link TestFailureLogParser} signature and kills the process the instant one appears; if that
- * happened, the already-known failure is passed in directly via {@code preKnownFailure} and this
- * method skips straight to isolating its cause. Only when no failure was ever caught live (e.g. the
- * caller doesn't watch, or a failure format slips through undetected until the run's natural exit)
- * does this method fall back to the old post-hoc path: exit code first, and only if non-zero,
- * scanning the completed log once for a recognized signature.
+ * <p>Input is a complete run of the test suite with all invariants enabled. While that run has a
+ * failing test that did not fail before the invariants were added:
  *
- * <p>If a failure is confirmed, the candidate pool of invariants to search over is seeded directly
- * from what already executed — from the initial run's shm directory when the failure was caught
- * online mid-run (the most reliable source, since a killed process never gets to run its normal
- * shutdown-hook log sidecar), or otherwise from the completed initial run's log (every {@code
- * INV_EXD} entry) — <em>not</em> by rerunning the whole suite again, since that run already paid
- * the cost of executing everything up to that point and already recorded the result.
+ * <ol>
+ *   <li>The first time, the suite runs once with every invariant disabled. Tests that also fail in
+ *       that run are not caused by an invariant and are ignored from then on.
+ *   <li>The suite runs again with the invariants enabled until the test fails again. If it does not
+ *       fail again, the test is flaky and is ignored.
+ *   <li><a href="https://www.debuggingbook.org/html/DeltaDebugger.html">Delta debugging</a> ({@code
+ *       ddmin}) reduces the invariants executed in the last complete run to a 1-minimal set that
+ *       makes the test fail. Those executed closest to the failure are tried first.
+ *   <li>This set is disabled, and the whole suite runs again. Its results replace the previous
+ *       ones. If the test still fails, another invariant breaks it too, and the search repeats for
+ *       the invariants that are left.
+ * </ol>
  *
- * <p>From there, <a href="https://www.debuggingbook.org/html/DeltaDebugger.html">delta
- * debugging</a> ({@code ddmin}) isolates a 1-minimal culprit set: candidates are disabled/enabled
- * in shrinking, targeted subsets, each checked with a real-time monitored rerun directly against
- * {@code injectedProjectRoot}'s own already-built working directory — the same directory the main
- * pipeline's own recovery loop reuses across its iterations — with which invariants are active
- * driven purely at runtime via {@code DP_DISABLED_FILE} ({@code daikonpp.DpRuntime.DISABLED}),
- * never by editing source. A previous version of this class cloned a fresh, disposable copy of the
- * project and commented invariant blocks out of its source for every single trial; that guaranteed
- * every trial re-paid a full, cold recompile from scratch, which is exactly the condition under
- * which the main pipeline's own first two recovery iterations also stalled — its third iteration
- * only got past that same stall because it reused an already-compiled, warm build. Disabling via
- * {@code DP_DISABLED_FILE} only ever removes an invariant check from running — it can never
- * introduce new behavior — so reusing one warm working directory across every trial is safe, and
- * lets every trial run under the same warm conditions the main pipeline's recovery loop enjoys
- * instead of always repeating its first, cold attempt. As the runner's output streams in, each line
- * is checked against the same failure signature, and the instant the <em>same</em> failure (see
- * {@link TestFailureLogParser#isSameFailure}) reappears, the process is killed immediately rather
- * than waiting for the rest of the trial's suite run to finish.
- *
- * <p>Before trusting that search, each failure is sanity-checked: disabling <em>every</em>
- * candidate invariant must actually make it stop reproducing. If it doesn't — e.g. a build/lint
- * failure (a Checkstyle rule, say) that no invariant's enabled/disabled state could ever affect —
- * the failure isn't attributable to any invariant, and the search for it stops rather than
- * pretending {@code ddmin} found a meaningful minimal set.
- *
- * <p>A project can have more than one distinct failing test. After isolating and disabling one
- * failure's culprit set, the suite is rerun once more; if a <em>different</em> recognized failure
- * shows up, the whole process repeats for it — seeding a fresh candidate pool, sanity-checking, and
- * running {@code ddmin} again — continuing until a rerun shows no more recognized failures, a
- * failure turns out not to be attributable, or a safety cap on rounds is hit.
- *
- * <p>Every trial and confirming rerun above executes directly against {@code injectedProjectRoot};
- * none of them ever edit its source. Only the final result (see {@link Result#finalProjectRoot}) is
- * built as a fresh copy with the isolated culprit set's marker-based regions actually commented out
- * of the source, once, at the very end.
+ * <p>The results always come from a complete run: only a trial stops early, when the test it is
+ * about has failed. A trial selects invariants at run time through {@code DP_DISABLED_FILE}, so
+ * nothing is recompiled, and it uses its own copy of the project, so no trial sees files left by
+ * another one.
  */
 public final class TestInvariantFilter {
 
@@ -76,36 +46,65 @@ public final class TestInvariantFilter {
       Pattern.compile(
           "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}");
 
-  private TestInvariantFilter() {}
+  /** How often a run that hangs is repeated, with longer limits, before it is given up. */
+  private static final int MAX_ATTEMPTS = 5;
 
-  /** Safety cap on how many distinct failures one call to {@link #run} will chase. */
-  private static final int MAX_FAILURE_ROUNDS = 20;
+  /** Upper bound for the time without output after which a run counts as hung. */
+  private static final long MAX_STALE_CHECK_MINUTES = 10L;
 
   /**
-   * Executes test-based filtering to identify and remove invariants that break tests.
+   * Limits of one {@link #run} call.
    *
-   * @param injectedProjectRoot root of the project with injected invariants
-   * @param mainSrcRoot source root containing instrumented Java files
-   * @param registryPath registry mapping invariant IDs to program elements
-   * @param initialRunLog log from the initial execution, already produced by the caller
-   * @param runnerScript external test runner script
-   * @param methodBatchSize unused by the current (delta-debugging) strategy; kept for source
-   *     compatibility with existing callers/config
-   * @param timeoutMinutes wall-clock timeout applied to every rerun, identical to the timeout used
-   *     for the original run — see {@link JavaRunner#runExternalScript}
-   * @param staleCheckMinutes stale/hang-detection threshold applied to every rerun, identical to
-   *     the threshold used for the original run — see {@link JavaRunner#runExternalScript}
-   * @param preKnownFailure a failure already caught online (mid-run) by the caller, if any — when
-   *     present, the post-hoc exit-code/log-scan check below is skipped entirely, since the caller
-   *     already killed that run the instant this failure was seen
-   * @param initialShmDir shm directory used by the initial run, if the caller has one — used to
-   *     seed round-1 candidates reliably when {@code preKnownFailure} is present (a process killed
-   *     mid-run never gets to write its normal log sidecar, so shm is the only complete source);
-   *     ignored when {@code preKnownFailure} is empty
-   * @return result object describing the final filtered project and removed invariants
-   * @throws Exception if execution fails
+   * @param timeoutMinutes time limit of one run of the suite, doubled whenever it is exceeded
+   * @param maxTimeoutMinutes upper bound for that limit
+   * @param staleCheckMinutes time without output after which a run counts as hung, doubled whenever
+   *     it is exceeded; 0 disables the check
+   * @param maxRounds how many times a set of invariants is searched for and disabled
+   * @param maxTrials how many trials one search may take
    */
-  public static Result run(
+  public record Limits(
+      long timeoutMinutes,
+      long maxTimeoutMinutes,
+      long staleCheckMinutes,
+      int maxRounds,
+      int maxTrials) {}
+
+  private final Path projectRoot;
+  private final Path script;
+  private final Path sessionDir;
+  private final Path shmRoot;
+  private final Limits limits;
+  private final Map<UUID, String> idToMethod;
+  private long timeoutMinutes;
+  private long staleCheckMinutes;
+  private int runCount = 0;
+
+  /** Everything that must not be evaluated any more, including invariants that hung. */
+  private final Set<UUID> disabled;
+
+  private final List<String> report = new ArrayList<>();
+
+  private TestInvariantFilter(
+      Path projectRoot,
+      Path script,
+      Path sessionDir,
+      Path shmRoot,
+      Limits limits,
+      Map<UUID, String> idToMethod,
+      Set<UUID> alreadyDisabled) {
+    this.projectRoot = projectRoot;
+    this.script = script;
+    this.sessionDir = sessionDir;
+    this.shmRoot = shmRoot;
+    this.limits = limits;
+    this.idToMethod = idToMethod;
+    this.timeoutMinutes = limits.timeoutMinutes();
+    this.staleCheckMinutes = limits.staleCheckMinutes();
+    this.disabled = new LinkedHashSet<>(alreadyDisabled);
+  }
+
+  /** Same as the full form, with default limits and nothing disabled yet. */
+  static Result run(
       Path injectedProjectRoot,
       Path mainSrcRoot,
       Path registryPath,
@@ -114,823 +113,406 @@ public final class TestInvariantFilter {
       int methodBatchSize,
       long timeoutMinutes,
       long staleCheckMinutes,
-      Optional<TestFailureLogParser.FailureMatch> preKnownFailure,
-      @org.checkerframework.checker.nullness.qual.Nullable Path initialShmDir)
+      Optional<Map<String, Long>> failureTimes,
+      @Nullable Path initialShmDir)
+      throws Exception {
+    return run(
+        injectedProjectRoot,
+        mainSrcRoot,
+        registryPath,
+        initialRunLog,
+        initialShmDir,
+        failureTimes.orElse(Map.of()),
+        runnerScript,
+        Set.of(),
+        new Limits(timeoutMinutes, timeoutMinutes, staleCheckMinutes, 20, 100));
+  }
+
+  /**
+   * Finds and disables the invariants that make tests fail.
+   *
+   * @param injectedProjectRoot root of the project with injected invariants
+   * @param mainSrcRoot source root containing instrumented Java files
+   * @param registryPath registry mapping invariant IDs to program elements
+   * @param initialRunLog log of a complete run of the suite
+   * @param initialShmDir directory in which that run recorded the executed invariants, or null to
+   *     read them from the log
+   * @param failureTimes when each failure of that run was printed, by {@link
+   *     TestFailureLogParser#key}, in milliseconds since the epoch
+   * @param runnerScript external test runner script
+   * @param alreadyDisabled invariants that were disabled in that run, e.g. because they hang
+   * @param limits limits for the reruns
+   * @return the final results
+   * @throws Exception if a run cannot be started
+   */
+  public static Result run(
+      Path injectedProjectRoot,
+      Path mainSrcRoot,
+      Path registryPath,
+      Path initialRunLog,
+      @Nullable Path initialShmDir,
+      Map<String, Long> failureTimes,
+      Path runnerScript,
+      Set<UUID> alreadyDisabled,
+      Limits limits)
       throws Exception {
 
-    System.out.println("\n[DP-TEST-FILTER] ===== START TEST-BASED FILTERING =====");
-    System.out.println("[DP-TEST-FILTER] strategy = real-time-detection + delta-debugging");
+    say("===== START TEST-BASED FILTERING =====");
+    boolean exitedNonZero = exitedNonZero(initialRunLog);
+    SuiteRun initial =
+        new SuiteRun(
+            initialRunLog,
+            initialShmDir,
+            JavaRunner.RunResult.NORMAL,
+            exitedNonZero ? 1 : 0,
+            TestFailureLogParser.failedTests(readIfExists(initialRunLog), exitedNonZero),
+            failureTimes);
 
-    Map<UUID, String> idToMethod = readRegistryMethods(registryPath);
-
-    Optional<TestFailureLogParser.FailureMatch> firstFailure;
-    List<UUID> round1CandidatesOverride = null;
-
-    if (preKnownFailure.isPresent()) {
-      firstFailure = preKnownFailure;
-      System.out.println(
-          "[DP-TEST-FILTER] Failure already caught online during the initial run — skipping "
-              + "post-hoc exit-code/log-scan check: "
-              + firstFailure.get().format()
-              + " :: "
-              + firstFailure.get().line());
-      if (initialShmDir != null && Files.isDirectory(initialShmDir.resolve("ex"))) {
-        round1CandidatesOverride =
-            timedClosestToFailureFirst(LogParser.readExecutedOrderedFromShm(initialShmDir));
-        System.out.println(
-            "[DP-TEST-FILTER] Round 1 candidates seeded from initial run's shm ("
-                + round1CandidatesOverride.size()
-                + " executed invariant(s) up to the kill point, ordered closest-to-failure "
-                + "first)");
-      }
-    } else {
-      System.out.println("[DP-TEST-FILTER] Checking initial run exit status: " + initialRunLog);
-
-      if (!exitedNonZero(initialRunLog)) {
-        System.out.println(
-            "[DP-TEST-FILTER] Initial run exited cleanly (exit=0) — nothing to filter "
-                + "(skipping log scan and project copy)");
-        System.out.println("[DP-TEST-FILTER] ===== END TEST-BASED FILTERING =====\n");
-        return noopResult(injectedProjectRoot, mainSrcRoot, initialRunLog, 0);
-      }
-
-      System.out.println(
-          "[DP-TEST-FILTER] Initial run exited non-zero — scanning log for a recognized "
-              + "test-failure signature: "
-              + initialRunLog);
-      String initialLogText = readIfExists(initialRunLog);
-      firstFailure = TestFailureLogParser.firstFailure(initialLogText);
-
-      if (firstFailure.isEmpty()) {
-        System.out.println(
-            "[DP-TEST-FILTER] Initial run failed (exit!=0) but no recognized test-failure "
-                + "signature was found — cannot safely attribute to an invariant, nothing to "
-                + "filter (skipping project copy)");
-        System.out.println("[DP-TEST-FILTER] ===== END TEST-BASED FILTERING =====\n");
-        return noopResult(injectedProjectRoot, mainSrcRoot, initialRunLog, 1);
-      }
+    if (initial.failures.isEmpty()) {
+      say(
+          exitedNonZero
+              ? "The run failed, but the log names no failing test: nothing to filter"
+              : "No failing test: nothing to filter");
+      say("===== END TEST-BASED FILTERING =====\n");
+      return new Result(
+          injectedProjectRoot,
+          mainSrcRoot,
+          initialRunLog,
+          Set.of(),
+          List.of(),
+          initial.exit,
+          null,
+          false,
+          List.of());
     }
 
-    // No single "working copy" is created here anymore. Every individual rerun below (sanity
-    // trial, ddmin trial, confirming rerun, and every stale-retry of one) instead clones its own
-    // fresh, pristine copy straight from injectedProjectRoot right before it runs, and deletes
-    // that copy right after — so a rerun's environment (build caches, incremental-compile state,
-    // leftover daemons/ports/temp files from the previous run in that same directory) is always
-    // identical to the very first run's, never polluted by whatever the prior rerun left behind.
-    // See disableBlocks()/testConfig() below. BlockIndex positions are copy-invariant (same file
-    // content, same line numbers in every clone), so it's built once here, up front, straight from
-    // the pristine mainSrcRoot — no working copy needed just to scan it.
-    BlockIndex idx = scanInvariantBlocks(mainSrcRoot);
-
-    // Lightweight session directory: holds only trial logs, never a project copy, so it stays
-    // cheap to keep around for the whole call.
     Path sessionDir =
         Files.createTempDirectory(sessionParentDir(injectedProjectRoot), "test-filter-session-");
-    // shmDir must live on tmpfs (/dev/shm), exactly like App's own main recovery loop picks for
-    // the initial run (see App.java's DP_SHM_BASE/"/dev/shm" selection) — not under sessionDir,
-    // which sits on the same scratch/network filesystem as the project itself. Every invariant
-    // check does a real file create/delete against this directory (recordExecuted/markCurrent/
-    // clearCurrent), so putting it on scratch instead of tmpfs was a real, standing difference
-    // between how a trial runs versus how the initial run runs.
-    Path shmDir = resolveShmDir(injectedProjectRoot);
-    Files.createDirectories(shmDir);
-    System.out.println("[DP-TEST-FILTER] Session dir (logs only): " + sessionDir);
-    System.out.println("[DP-TEST-FILTER] shm dir (tmpfs): " + shmDir);
+    Path shmRoot = resolveShmDir(injectedProjectRoot);
+    BlockIndex blocks = scanInvariantBlocks(mainSrcRoot);
+    say("logs: " + sessionDir);
+    TestInvariantFilter filter =
+        new TestInvariantFilter(
+            injectedProjectRoot,
+            runnerScript,
+            sessionDir,
+            shmRoot,
+            limits,
+            readRegistryMethods(registryPath),
+            alreadyDisabled);
 
-    Set<UUID> disabledSoFar = new LinkedHashSet<>();
-    List<String> allTrialLog = new ArrayList<>();
-    TrialCounter trialCounter = new TrialCounter();
-    List<String> failuresHandled = new ArrayList<>();
+    SuiteRun last =
+        filter.disableCulprits(initial, new HashSet<>(blocks.blocks.keySet()), alreadyDisabled);
 
-    Path currentLog = initialRunLog;
-    // Tracks the shm dir matching currentLog, updated in lockstep with it (only right after a
-    // confirmRoundClean call, at the same place currentLog itself is updated) — shmDir is one
-    // continuously-reused/reset directory shared by every trial and confirm attempt in this call,
-    // so reading it "as of whenever run() happens to return" can pick up a *different*, unrelated
-    // run's data (e.g. a later round's sanity trial) than whatever currentLog points to. null
-    // means "no shm run corresponds to currentLog" (true for initialRunLog itself).
-    @org.checkerframework.checker.nullness.qual.Nullable Path currentLogShmDir = null;
-    Optional<TestFailureLogParser.FailureMatch> currentFailure = firstFailure;
-    int finalExit = 1;
-    int round = 0;
-    boolean confirmationInconclusive = false;
-    // Shared across every rerun in this call — sanity trial, ddmin trials, confirming reruns — so
-    // the escalating-threshold strategy matches the main pipeline's exactly (see StaleBudget).
-    StaleBudget staleBudget = new StaleBudget(staleCheckMinutes);
-    // Candidate pool for the *next* round, seeded from a reliable shm source rather than a
-    // (possibly online-killed, and so incomplete) log — round 1 from the initial run's shm (see
-    // round1CandidatesOverride above), later rounds from this call's shared shm dir, which is
-    // reset immediately before each confirming rerun so its content matches that run exactly.
-    List<UUID> nextCandidatesOverride = round1CandidatesOverride;
+    Set<UUID> removed = new LinkedHashSet<>(filter.disabled);
+    removed.removeAll(alreadyDisabled);
+    say("===== SUMMARY =====");
+    filter.report.forEach(line -> say("  " + line));
+    say("invariants disabled: " + removed.size() + ", reruns of the suite: " + filter.runCount);
 
-    while (currentFailure.isPresent() && round < MAX_FAILURE_ROUNDS) {
-      round++;
-      TestFailureLogParser.FailureMatch target = currentFailure.get();
-      List<UUID> candidatesForThisRound = nextCandidatesOverride;
-      nextCandidatesOverride = null;
-      System.out.println(
-          "\n[DP-TEST-FILTER] ----- Round "
-              + round
-              + ": targeting failure ["
-              + target.format()
-              + "] :: "
-              + target.line()
-              + " -----");
-
-      FailureRoundResult roundResult =
-          handleOneFailure(
-              runnerScript,
-              injectedProjectRoot,
-              mainSrcRoot,
-              idx,
-              sessionDir,
-              shmDir,
-              target,
-              currentLog,
-              candidatesForThisRound,
-              disabledSoFar,
-              idToMethod,
-              allTrialLog,
-              trialCounter,
-              round,
-              timeoutMinutes,
-              staleBudget);
-
-      if (!roundResult.attributable) {
-        System.out.println(
-            "[DP-TEST-FILTER] Round "
-                + round
-                + ": failure not attributable to any candidate invariant — stopping (this "
-                + "failure, and any behind it in the suite, will remain unaddressed)");
-        break;
-      }
-
-      disabledSoFar.addAll(roundResult.culprits);
-      failuresHandled.add(
-          "Round "
-              + round
-              + ": ["
-              + target.format()
-              + "] :: "
-              + target.line()
-              + " -> disabled "
-              + roundResult.culprits.size()
-              + " invariant(s) in "
-              + roundResult.trialsUsed
-              + " trial(s)");
-
-      // Confirming rerun with every culprit found so far disabled, watched online for *any*
-      // recognized failure (no specific target — which failure, if any, shows up next isn't known
-      // in advance) so it's caught and killed the instant it appears, just like the very first run.
-      // Retries (with an escalating stale threshold) whenever the run is inconclusive — killed by
-      // an unrelated stale/hung test rather than by actually finishing — so that never gets
-      // silently mistaken for "no failures remain".
-      ConfirmResult confirm =
-          confirmRoundClean(
-              runnerScript,
-              injectedProjectRoot,
-              mainSrcRoot,
-              idx,
-              disabledSoFar,
-              sessionDir,
-              shmDir,
-              round,
-              timeoutMinutes,
-              staleBudget);
-      finalExit = confirm.exit;
-      currentLog = confirm.logPath;
-      // shmDir was just reset-then-used by this same confirmRoundClean call (its last attempt),
-      // so it matches currentLog exactly at this point — safe to associate the two.
-      currentLogShmDir = shmDir;
-
-      if (confirm.runResult == JavaRunner.RunResult.STALE_KILLED
-          || confirm.runResult == JavaRunner.RunResult.HARD_TIMEOUT) {
-        System.out.println(
-            "[DP-TEST-FILTER] Round "
-                + round
-                + ": could not confirm the suite's status — stopping without claiming success "
-                + "(invariants disabled so far in this round are kept, since they were isolated "
-                + "against real evidence; whether anything remains unverified)");
-        confirmationInconclusive = true;
-        break;
-      }
-
-      if (confirm.exit == 0) {
-        System.out.println("[DP-TEST-FILTER] Round " + round + ": PASSED — no failures remain");
-        currentFailure = Optional.empty();
-        continue;
-      }
-
-      // Reset immediately before this confirming run, so shm/ex now holds exactly what executed
-      // during it — reliable even if the run was killed online (a killed process never gets to
-      // write its normal log sidecar, so shm is the source of truth here, same as round 1).
-      if (Files.isDirectory(shmDir.resolve("ex"))) {
-        nextCandidatesOverride =
-            timedClosestToFailureFirst(LogParser.readExecutedOrderedFromShm(shmDir));
-      }
-
-      Optional<TestFailureLogParser.FailureMatch> next = confirm.matched;
-
-      if (next.isPresent() && TestFailureLogParser.isSameFailure(target, next.get())) {
-        System.out.println(
-            "[DP-TEST-FILTER] Round "
-                + round
-                + ": the same failure is still present after disabling its isolated culprit "
-                + "set — stopping to avoid looping");
-        break;
-      }
-
-      currentFailure = next;
-    }
-
-    if (round >= MAX_FAILURE_ROUNDS && currentFailure.isPresent()) {
-      System.out.println(
-          "[DP-TEST-FILTER] Reached the "
-              + MAX_FAILURE_ROUNDS
-              + "-round safety cap with a failure still present — stopping");
-    }
-
-    System.out.println("\n[DP-TEST-FILTER] ===== SUMMARY =====");
-    System.out.println("[DP-TEST-FILTER] failures handled: " + failuresHandled.size());
-    for (String f : failuresHandled) {
-      System.out.println("[DP-TEST-FILTER]   " + f);
-    }
-    System.out.println("[DP-TEST-FILTER] total invariants disabled: " + disabledSoFar.size());
-    System.out.println("[DP-TEST-FILTER] total ddmin trials: " + trialCounter.count);
-    if (confirmationInconclusive) {
-      System.out.println(
-          "[DP-TEST-FILTER] WARNING: the last round's confirming rerun never reached a "
-              + "conclusive pass/fail outcome (repeated unrelated stale-kills) — the suite's "
-              + "current clean/failing status is UNVERIFIED, not confirmed clean");
-    }
-    // One last pristine clone, with exactly the final disabled set applied — this is the only
-    // project copy that survives the call; every clone made for an individual trial/confirm rerun
-    // above was already deleted right after that rerun finished.
     Path finalProject = freshCopy(injectedProjectRoot, "test-filter-final");
     Path finalMainSrc =
         finalProject.resolve(injectedProjectRoot.relativize(mainSrcRoot)).normalize();
-    disableBlocks(idx, disabledSoFar, finalMainSrc);
-
-    System.out.println("[DP-TEST-FILTER] final project=" + finalProject);
-    System.out.println("[DP-TEST-FILTER] final log=" + currentLog);
-    System.out.println("[DP-TEST-FILTER] ===== END TEST-BASED FILTERING =====\n");
+    disableBlocks(blocks, removed, finalMainSrc);
+    say("final project: " + finalProject);
+    say("final log: " + last.log);
+    say("===== END TEST-BASED FILTERING =====\n");
 
     return new Result(
-        injectedProjectRoot,
         finalProject,
         finalMainSrc,
-        currentLog,
-        disabledSoFar,
-        allTrialLog,
-        finalExit,
-        currentLogShmDir);
-  }
-
-  /** Outcome of chasing a single failure down to a minimal culprit set (or ruling it out). */
-  private static final class FailureRoundResult {
-    final boolean attributable;
-    final List<UUID> culprits;
-    final int trialsUsed;
-
-    FailureRoundResult(boolean attributable, List<UUID> culprits, int trialsUsed) {
-      this.attributable = attributable;
-      this.culprits = culprits;
-      this.trialsUsed = trialsUsed;
-    }
+        last.log,
+        removed,
+        List.copyOf(filter.report),
+        last.exit,
+        last.log.equals(initialRunLog) ? null : last.shmDir,
+        !last.complete(),
+        List.of(finalProject, sessionDir, shmRoot));
   }
 
   /**
-   * Isolates the minimal set of invariants responsible for one specific failure.
+   * The loop described at the top of this class.
    *
-   * <p>Seeds a candidate pool from {@code candidateSourceLog}'s executed-invariants (minus anything
-   * already disabled in an earlier round), sanity-checks that disabling every candidate actually
-   * makes the failure stop reproducing, and — only if that holds — runs {@code ddmin} to narrow it
-   * down.
-   *
-   * @param candidateSourceLog the most recent completed run's log to seed candidates from, used
-   *     unless {@code explicitCandidates} is given
-   * @param explicitCandidates when non-null, used as the candidate pool directly instead of reading
-   *     {@code candidateSourceLog} — used for round 1 when the failure was caught online mid-run,
-   *     so candidates come from the initial run's shm state instead of a (possibly incomplete,
-   *     since the process was killed) log
-   * @param alreadyDisabled invariants disabled in earlier rounds (excluded from this round's pool)
+   * @param initial the complete run with all invariants enabled
+   * @param all every injected invariant
+   * @param alreadyDisabled invariants that were disabled in {@code initial}
+   * @return the last complete run, whose results are final
    */
-  private static FailureRoundResult handleOneFailure(
-      Path runnerScript,
-      Path injectedProjectRoot,
-      Path mainSrcRoot,
-      BlockIndex idx,
-      Path sessionDir,
-      Path shmDir,
-      TestFailureLogParser.FailureMatch target,
-      Path candidateSourceLog,
-      @org.checkerframework.checker.nullness.qual.Nullable List<UUID> explicitCandidates,
-      Set<UUID> alreadyDisabled,
-      Map<UUID, String> idToMethod,
-      List<String> trialLog,
-      TrialCounter trialCounter,
-      int round,
-      long timeoutMinutes,
-      StaleBudget staleBudget)
+  private SuiteRun disableCulprits(SuiteRun initial, Set<UUID> all, Set<UUID> alreadyDisabled)
       throws IOException, InterruptedException {
+    SuiteRun current = initial;
+    Set<UUID> disabledInCurrent = new HashSet<>(alreadyDisabled);
 
-    List<UUID> candidates =
-        explicitCandidates != null
-            ? new ArrayList<>(explicitCandidates)
-            : closestToFailureFirst(LogParser.readExecutedIdsOrdered(candidateSourceLog));
-    candidates.removeAll(alreadyDisabled);
-    System.out.println(
-        "[DP-TEST-FILTER] Round " + round + ": candidate pool size = " + candidates.size());
-
-    if (candidates.isEmpty()) {
-      System.out.println(
-          "[DP-TEST-FILTER] Round " + round + ": no candidate invariants — cannot attribute");
-      return new FailureRoundResult(false, List.of(), 0);
+    // Tests that fail without the invariants. Run only if a test fails.
+    say(current.failures.size() + " failing test(s); running the suite without invariants");
+    SuiteRun baseline = runSuite("baseline", all, null);
+    if (!baseline.complete()) {
+      report("The suite without invariants did not finish, so no failure can be attributed");
+      return current;
+    }
+    Set<String> ignored = new HashSet<>(baseline.failures.keySet());
+    for (String test : current.failures.keySet()) {
+      if (ignored.contains(test)) report("Ignored, also fails without invariants: " + test);
     }
 
-    int sanityTrial = ++trialCounter.count;
-    boolean stillFailsWithAllDisabled =
-        testConfig(
-            sanityTrial,
-            "sanity-all-disabled",
-            candidates,
-            Set.of(),
-            candidates,
-            runnerScript,
-            injectedProjectRoot,
-            mainSrcRoot,
-            idx,
-            alreadyDisabled,
-            sessionDir,
-            shmDir,
-            target,
-            trialLog,
-            timeoutMinutes,
-            staleBudget);
+    for (int round = 1; ; round++) {
+      List<String> newFailures = new ArrayList<>(current.failures.keySet());
+      newFailures.removeAll(ignored);
+      if (newFailures.isEmpty()) break;
+      if (round > limits.maxRounds()) {
+        report(
+            "WARNING: stopped after "
+                + limits.maxRounds()
+                + " rounds; still failing: "
+                + newFailures);
+        break;
+      }
 
-    if (stillFailsWithAllDisabled) {
-      System.out.println(
-          "[DP-TEST-FILTER] Round "
-              + round
-              + ": failure still reproduces with every candidate invariant disabled — not "
-              + "caused by any injected invariant (e.g. a build/lint failure, or unrelated code) "
-              + "— not attributable");
-      // Nothing to undo: every trial above ran on its own disposable pristine clone, so
-      // injectedProjectRoot/mainSrcRoot were never touched.
-      return new FailureRoundResult(false, List.of(), trialCounter.count);
+      String test = newFailures.get(0);
+      say("----- Round " + round + ": " + test + " -----");
+      Set<UUID> culprits = findCulprits(current, test);
+      if (culprits.isEmpty()) {
+        report("Ignored, does not fail again (flaky): " + test);
+        ignored.add(test);
+        continue;
+      }
+      for (UUID id : culprits) {
+        report("Disabled " + id + " [" + idToMethod.getOrDefault(id, "?") + "], breaks " + test);
+      }
+      disabled.addAll(culprits);
+
+      Set<UUID> disabledNow = new HashSet<>(disabled);
+      SuiteRun next = runSuite("round" + round, disabledNow, null);
+      if (!next.complete()) {
+        report("WARNING: the suite did not finish without the disabled invariants");
+        return next;
+      }
+      current = next;
+      disabledInCurrent = disabledNow;
     }
 
-    List<UUID> culprits =
-        ddmin(
-            runnerScript,
-            injectedProjectRoot,
-            mainSrcRoot,
-            idx,
-            alreadyDisabled,
-            sessionDir,
-            shmDir,
-            candidates,
-            target,
-            idToMethod,
-            trialLog,
-            trialCounter,
-            timeoutMinutes,
-            staleBudget);
-
-    for (UUID id : culprits) {
-      String method = idToMethod.getOrDefault(id, "(unknown method)");
-      trialLog.add(
-          "Round "
-              + round
-              + ": disabled "
-              + id
-              + " ["
-              + method
-              + "] — isolated via delta debugging against target ["
-              + target.format()
-              + "] :: "
-              + target.line());
-      System.out.println(
-          "[DP-TEST-FILTER]   -> Round " + round + " disabled " + id + " [" + method + "]");
+    // An invariant that hung in a trial is disabled too, so the results must not include it.
+    if (!disabledInCurrent.containsAll(disabled)) {
+      current = runSuite("final", new HashSet<>(disabled), null);
+      if (!current.complete()) report("WARNING: the final run of the suite did not finish");
     }
-
-    return new FailureRoundResult(true, culprits, trialCounter.count);
-  }
-
-  private static Result noopResult(
-      Path injectedProjectRoot, Path mainSrcRoot, Path initialRunLog, int exitCode) {
-    return new Result(
-        injectedProjectRoot,
-        injectedProjectRoot,
-        mainSrcRoot,
-        initialRunLog,
-        Set.of(),
-        List.of(),
-        exitCode,
-        null);
-  }
-
-  // =====================================================================================
-  // Delta debugging (ddmin)
-  // =====================================================================================
-
-  private static final class TrialCounter {
-    int count = 0;
-  }
-
-  /** Upper bound on the escalating stale-check threshold — same cap the main pipeline uses. */
-  private static final long MAX_STALE_CHECK_MINUTES = 10L;
-
-  /**
-   * Shared, ever-escalating stale-check threshold used by every rerun within one {@link #run} call
-   * — the sanity trial, every ddmin trial, and every confirming rerun all read and update the same
-   * instance. Mirrors the main pipeline's own stale-recovery backoff exactly: doubles (capped at
-   * {@link #MAX_STALE_CHECK_MINUTES}) whenever a run is stale-killed or hard-timed-out, and never
-   * resets for the rest of the call — so once the environment's real behavior (e.g. how long a
-   * clean compile/startup actually takes) is learned from one kill, every later rerun benefits from
-   * it instead of repeating the same premature kill at the original threshold.
-   */
-  private static final class StaleBudget {
-    long minutes;
-
-    StaleBudget(long initial) {
-      this.minutes = initial;
-    }
-
-    void escalate() {
-      minutes = Math.min(minutes * 2, MAX_STALE_CHECK_MINUTES);
-    }
+    return current;
   }
 
   /**
-   * Isolates a 1-minimal subset of {@code delta} whose presence (enabled, with everything else in
-   * {@code delta} disabled) reproduces {@code target}. {@code delta} is assumed to reproduce the
-   * failure when fully enabled — that's how it was built (from a run that just reproduced it).
+   * Finds a 1-minimal set of invariants that makes {@code test} fail.
    *
-   * <p>Classic {@code ddmin}: split into {@code n} chunks; try each chunk alone; if none
-   * reproduces, try each chunk's complement (i.e. removing just that chunk); if that doesn't narrow
-   * things either, increase granularity (double {@code n}) and retry, until {@code n} reaches
-   * {@code delta.size()} with no further progress — at which point {@code delta} is 1-minimal.
-   *
-   * @return the isolated minimal culprit set (in original execution order)
+   * @return the set, or an empty set if the test does not fail again with all candidates enabled
    */
-  private static List<UUID> ddmin(
-      Path runnerScript,
-      Path injectedProjectRoot,
-      Path mainSrcRoot,
-      BlockIndex idx,
-      Set<UUID> alreadyDisabled,
-      Path sessionDir,
-      Path shmDir,
-      List<UUID> deltaInit,
-      TestFailureLogParser.FailureMatch target,
-      Map<UUID, String> idToMethod,
-      List<String> trialLog,
-      TrialCounter trialCounter,
-      long timeoutMinutes,
-      StaleBudget staleBudget)
+  private Set<UUID> findCulprits(SuiteRun run, String test)
       throws IOException, InterruptedException {
+    TestFailureLogParser.FailureMatch target = run.failures.get(test);
+    List<UUID> candidates = candidates(run, test);
+    candidates.removeAll(disabled);
+    say(candidates.size() + " candidate(s)");
+    if (target == null || candidates.isEmpty()) return Set.of();
 
-    List<UUID> delta = new ArrayList<>(deltaInit);
+    int firstTrial = runCount;
+    if (!fails(candidates, candidates, target)) return Set.of();
+
+    // ddmin: `delta` always makes the test fail.
+    List<UUID> delta = candidates;
     int n = 2;
-
     while (delta.size() > 1) {
-      n = Math.min(n, delta.size());
-      // `delta` is ordered closest-to-failure first (see closestToFailureFirst(), applied where
-      // `candidates`/`deltaInit` is built) — the invariant that executed last, right before the
-      // failure, comes before ones that ran earlier in the method. splitInto() keeps that ordering
-      // within each contiguous chunk, so the earliest chunks tried below are the ones weighted
-      // toward failure-proximate invariants, biasing the search toward finding them first.
       List<List<UUID>> chunks = splitInto(delta, n);
-
-      boolean reduced = false;
-
-      for (List<UUID> chunk : chunks) {
-        if (chunk.isEmpty()) continue;
-        int trialNum = ++trialCounter.count;
-        boolean fail =
-            testConfig(
-                trialNum,
-                "alone",
-                chunk,
-                new LinkedHashSet<>(chunk),
-                delta,
-                runnerScript,
-                injectedProjectRoot,
-                mainSrcRoot,
-                idx,
-                alreadyDisabled,
-                sessionDir,
-                shmDir,
-                target,
-                trialLog,
-                timeoutMinutes,
-                staleBudget);
-        if (fail) {
-          delta = new ArrayList<>(chunk);
-          n = 2;
-          reduced = true;
-          break;
-        }
-      }
-
-      if (!reduced) {
+      List<List<UUID>> subsets = new ArrayList<>(chunks);
+      int alone = chunks.size();
+      if (n > 2) { // with two chunks, each complement is the other chunk
         for (List<UUID> chunk : chunks) {
-          if (chunk.isEmpty() || chunk.size() == delta.size()) continue;
-          int trialNum = ++trialCounter.count;
-          List<UUID> complement = new ArrayList<>(delta);
-          complement.removeAll(chunk);
-          boolean fail =
-              testConfig(
-                  trialNum,
-                  "without",
-                  chunk,
-                  new LinkedHashSet<>(complement),
-                  delta,
-                  runnerScript,
-                  injectedProjectRoot,
-                  mainSrcRoot,
-                  idx,
-                  alreadyDisabled,
-                  sessionDir,
-                  shmDir,
-                  target,
-                  trialLog,
-                  timeoutMinutes,
-                  staleBudget);
-          if (fail) {
-            delta = complement;
-            n = Math.max(n - 1, 2);
-            reduced = true;
-            break;
-          }
+          Set<UUID> without = new HashSet<>(chunk);
+          subsets.add(delta.stream().filter(id -> !without.contains(id)).toList());
         }
       }
 
-      if (!reduced) {
-        if (n >= delta.size()) break; // 1-minimal — no chunk alone or complement helps
-        n = Math.min(n * 2, delta.size());
+      int found = -1;
+      for (int i = 0; i < subsets.size() && found < 0; i++) {
+        if (runCount - firstTrial >= limits.maxTrials()) {
+          report(
+              "WARNING: search stopped after "
+                  + limits.maxTrials()
+                  + " trials; disabling all "
+                  + delta.size()
+                  + " invariants left, not a minimal set");
+          return new LinkedHashSet<>(delta);
+        }
+        if (fails(subsets.get(i), candidates, target)) found = i;
       }
-    }
 
-    return delta;
+      if (found >= 0) {
+        delta = subsets.get(found);
+        n = found < alone ? 2 : Math.max(n - 1, 2);
+      } else if (n >= delta.size()) {
+        break;
+      } else {
+        n = n * 2;
+      }
+      n = Math.min(n, delta.size());
+    }
+    return new LinkedHashSet<>(delta);
   }
 
-  /** How many times one trial's stale/inconclusive kill is retried before giving up on it. */
-  private static final int MAX_TRIAL_STALE_RETRIES = 5;
-
-  /**
-   * Runs one ddmin trial configuration (exactly {@code enabled} from {@code deltaAll} is enabled,
-   * the rest — plus everything already disabled in an earlier round — is disabled) against {@code
-   * injectedProjectRoot}'s own already-built working directory, with real-time monitoring, and
-   * records the outcome.
-   *
-   * <p>Retries on an inconclusive kill (stale/hard-timeout) up to {@link #MAX_TRIAL_STALE_RETRIES}
-   * times, same as {@link #confirmRoundClean} already does for confirming reruns — an unrelated
-   * slow/hung spot elsewhere in the suite proves nothing about whether {@code target} reproduces
-   * under this configuration, so one inconclusive kill must not be recorded as "no reproduction".
-   * {@code shmDir} is reset once, before the first attempt, and deliberately <em>not</em> reset
-   * between retries of this same trial: every retry keeps the same enabled/disabled set, and an
-   * invariant falsified in an earlier attempt stays skipped, as in the main pipeline's own recovery
-   * loop.
-   *
-   * @return true if the target failure reproduced with this configuration
-   */
-  private static boolean testConfig(
-      int trialNum,
-      String kind,
-      List<UUID> chunk,
-      Set<UUID> enabled,
-      List<UUID> deltaAll,
-      Path runnerScript,
-      Path injectedProjectRoot,
-      Path mainSrcRoot,
-      BlockIndex idx,
-      Set<UUID> alreadyDisabled,
-      Path sessionDir,
-      Path shmDir,
-      TestFailureLogParser.FailureMatch target,
-      List<String> trialLog,
-      long timeoutMinutes,
-      StaleBudget staleBudget)
+  /** Runs the suite with only {@code enabled} of the candidates until {@code target} fails. */
+  private boolean fails(
+      List<UUID> enabled, List<UUID> candidates, TestFailureLogParser.FailureMatch target)
       throws IOException, InterruptedException {
-
-    Set<UUID> toDisable = new LinkedHashSet<>(alreadyDisabled);
-    for (UUID id : deltaAll) {
-      if (!enabled.contains(id)) {
-        toDisable.add(id);
-      }
-    }
-
-    // Give this trial its own fresh copy of injectedProjectRoot — the same starting condition
-    // the main pipeline's own initial run gets (a pristine copy, never before executed against).
-    // copyTree() copies build/ along with everything else, so the copy still carries
-    // injectedProjectRoot's already-compiled classes (no cold recompile) — what it does NOT carry
-    // is any of Gradle's incremental-build/test-result/daemon-lock state that running dozens of
-    // trials back-to-back in one shared directory accumulates. Which invariants are active is
-    // still driven purely at runtime via DP_DISABLED_FILE (daikonpp.DpRuntime.DISABLED), never a
-    // source edit, so the copy's source is untouched. Deleted right after the trial finishes.
-    Path disabledFile =
-        writeDisabledFile(sessionDir, "daikonpp-disabled-trial" + trialNum + ".txt", toDisable);
-    resetShmDir(shmDir);
-
-    Path trialWorkDir = freshCopy(injectedProjectRoot, "test-filter-trial" + trialNum);
-    MonitorResult mr;
-    try {
-      mr =
-          runTrialWithRetries(
-              trialNum,
-              kind,
-              chunk.size(),
-              deltaAll.size(),
-              runnerScript,
-              trialWorkDir,
-              disabledFile,
-              shmDir,
-              target,
-              sessionDir,
-              timeoutMinutes,
-              staleBudget,
-              alreadyDisabled);
-    } finally {
-      deleteTreeQuietly(trialWorkDir);
-    }
-
-    String desc =
-        "Trial "
-            + trialNum
-            + " ("
-            + kind
-            + " "
-            + chunk.size()
+    Set<UUID> off = new HashSet<>(candidates);
+    enabled.forEach(off::remove);
+    off.addAll(disabled);
+    SuiteRun run = runSuite("trial", off, target);
+    boolean fails =
+        run.result == JavaRunner.RunResult.TEST_FAILURE_KILLED
+            || run.failures.containsKey(TestFailureLogParser.key(target));
+    say(
+        "Trial with "
+            + enabled.size()
             + " of "
-            + deltaAll.size()
-            + "): "
-            + (mr.reproduced ? "FAIL (reproduced)" : "no reproduction")
-            + " exit="
-            + mr.exitCode;
-    trialLog.add(desc);
-    System.out.println("[DP-TEST-FILTER]   -> " + desc);
-
-    return mr.reproduced;
+            + candidates.size()
+            + " candidate(s): "
+            + (fails ? "test fails" : run.complete() ? "test does not fail" : "did not finish"));
+    return fails;
   }
 
   /**
-   * Runs one trial configuration, retrying on an inconclusive kill (stale/hard-timeout) up to
-   * {@link #MAX_TRIAL_STALE_RETRIES} times — see {@link #testConfig} for why. {@code shmDir} is
-   * <em>not</em> reset between attempts here (the caller already reset it once, before the first
-   * attempt): every retry keeps the same {@code disabledFile}, and invariants falsified in an
-   * earlier attempt stay skipped, exactly like the main pipeline's own recovery loop.
-   *
-   * <p>On each inconclusive kill, the invariant that was actually stuck (per {@code shm/current/})
-   * is identified and permanently disabled — in {@code disabledFile} for this trial's own next
-   * attempt, and in {@code globalDisabled} for every later trial and round in this call — instead
-   * of being waited on again. This mirrors {@code App}'s own recovery loop, which never rewaits on
-   * the same stuck invariant twice.
+   * Returns the invariants executed in a run, starting with the last one before {@code test} failed
+   * and going back in time, followed by those first executed after it failed.
    */
-  private static MonitorResult runTrialWithRetries(
-      int trialNum,
-      String kind,
-      int chunkSize,
-      int deltaAllSize,
-      Path runnerScript,
-      Path injectedProjectRoot,
-      Path disabledFile,
-      Path shmDir,
-      TestFailureLogParser.FailureMatch target,
-      Path sessionDir,
-      long timeoutMinutes,
-      StaleBudget staleBudget,
-      Set<UUID> globalDisabled)
-      throws IOException, InterruptedException {
-
-    for (int attempt = 1; ; attempt++) {
-      Path trialLogFile =
-          sessionDir.resolve(
-              "daikonpp-test-filter-ddmin"
-                  + trialNum
-                  + (attempt > 1 ? "-retry" + attempt : "")
-                  + ".log");
-      System.out.println(
-          "[DP-TEST-FILTER] Trial "
-              + trialNum
-              + " ("
-              + kind
-              + " "
-              + chunkSize
-              + " of "
-              + deltaAllSize
-              + "): executing against warm build "
-              + injectedProjectRoot
-              + " (attempt "
-              + attempt
-              + "/"
-              + MAX_TRIAL_STALE_RETRIES
-              + ", stale threshold "
-              + staleBudget.minutes
-              + " min), log -> "
-              + trialLogFile);
-
-      MonitorResult mr =
-          runMonitored(
-              runnerScript,
-              injectedProjectRoot,
-              trialLogFile,
-              shmDir,
-              disabledFile,
-              target,
-              timeoutMinutes,
-              staleBudget);
-
-      boolean inconclusive =
-          mr.runResult == JavaRunner.RunResult.STALE_KILLED
-              || mr.runResult == JavaRunner.RunResult.HARD_TIMEOUT;
-
-      if (!inconclusive) {
-        return mr;
-      }
-
-      Optional<UUID> stuckId = disableStuckInvariant(shmDir, disabledFile, globalDisabled);
-
-      if (attempt >= MAX_TRIAL_STALE_RETRIES) {
-        System.out.println(
-            "[DP-TEST-FILTER] Trial "
-                + trialNum
-                + ": still inconclusive after "
-                + MAX_TRIAL_STALE_RETRIES
-                + " attempts — recording as no reproduction, but this configuration was never "
-                + "actually confirmed clean");
-        return mr;
-      }
-
-      System.out.println(
-          "[DP-TEST-FILTER] Trial "
-              + trialNum
-              + ": inconclusive ("
-              + mr.runResult
-              + ") — retrying this same configuration"
-              + (stuckId.isPresent() ? " with " + stuckId.get() + " now disabled" : "")
-              + " with stale threshold "
-              + staleBudget.minutes
-              + " min");
-    }
-  }
-
-  /**
-   * On an inconclusive (stale/hard-timeout) kill, identifies the invariant that was mid-evaluation
-   * from {@code shmDir}'s {@code current/} marker — written before eval, deleted after, so it
-   * survives the SIGKILL — the exact same mechanism {@link edu.njit.jerse.oca.App}'s own recovery
-   * loop uses to find a stuck invariant. If found, it is disabled in two places: {@code
-   * disabledFile} (so an immediate retry of this same trial excludes it) and {@code globalDisabled}
-   * — the one set shared across every trial and round in this {@link #run} call — so it stays
-   * excluded from every later trial too, in this round and any round after it, instead of being
-   * rediscovered and re-waited-on from scratch each time.
-   *
-   * @return the identified stuck UUID, if any
-   */
-  private static Optional<UUID> disableStuckInvariant(
-      Path shmDir, Path disabledFile, Set<UUID> globalDisabled) throws IOException {
-    Optional<UUID> stuckId = LogParser.readCurrentInvariantFromShm(shmDir);
-    if (stuckId.isPresent()) {
-      UUID id = stuckId.get();
-      System.out.println(
-          "[DP-TEST-FILTER] Stuck invariant identified from shm/current/: "
-              + id
-              + " — disabling permanently for the rest of this call");
-      JavaRunner.disableInvariant(disabledFile, id);
-      globalDisabled.add(id);
-      try {
-        Files.deleteIfExists(shmDir.resolve("current").resolve(id.toString()));
-      } catch (IOException ignored) {
+  private static List<UUID> candidates(SuiteRun run, String test) {
+    List<UUID> before = new ArrayList<>();
+    List<UUID> after = new ArrayList<>();
+    if (run.shmDir != null && Files.isDirectory(run.shmDir.resolve("ex"))) {
+      long failed = run.failureTimes.getOrDefault(test, Long.MAX_VALUE);
+      for (LogParser.TimedInvariant t : LogParser.readExecutedOrderedFromShm(run.shmDir)) {
+        (t.millis() <= failed ? before : after).add(t.id());
       }
     } else {
-      System.out.println(
-          "[DP-TEST-FILTER] Inconclusive kill but no stuck invariant found in shm/current/");
+      before.addAll(LogParser.readExecutedIdsOrdered(run.log));
     }
-    return stuckId;
+    Collections.reverse(before);
+    before.addAll(after);
+    return before;
+  }
+
+  // =====================================================================================
+  // Running the suite
+  // =====================================================================================
+
+  /** One run of the suite. */
+  private static final class SuiteRun {
+    final Path log;
+    final @Nullable Path shmDir;
+    final JavaRunner.RunResult result;
+    final int exit;
+    final Map<String, TestFailureLogParser.FailureMatch> failures;
+    final Map<String, Long> failureTimes;
+
+    SuiteRun(
+        Path log,
+        @Nullable Path shmDir,
+        JavaRunner.RunResult result,
+        int exit,
+        Map<String, TestFailureLogParser.FailureMatch> failures,
+        Map<String, Long> failureTimes) {
+      this.log = log;
+      this.shmDir = shmDir;
+      this.result = result;
+      this.exit = exit;
+      this.failures = failures;
+      this.failureTimes = failureTimes;
+    }
+
+    boolean complete() {
+      return result == JavaRunner.RunResult.NORMAL;
+    }
   }
 
   /**
-   * Reverses an execution-ordered (earliest-first) list of invariant IDs so the invariant that ran
-   * <em>last</em> — closest in time to the failure — comes first. {@code ddmin} below chunks its
-   * candidate list contiguously and tries earlier chunks/configurations before later ones, so
-   * putting failure-proximate invariants at the front means they're the first ones isolated and
-   * tested "alone" — the invariant most likely to be the actual culprit gets checked before ones
-   * that ran early in the method and are less likely related to a failure raised near the end of
-   * the run.
+   * Runs the suite in a fresh copy of the project. A run that hangs is repeated with longer limits,
+   * without the invariant that was being evaluated.
+   *
+   * @param name used in file names
+   * @param off invariants that are not evaluated
+   * @param target stop as soon as this failure appears; null runs the whole suite
+   * @return the first run that finishes, or the last attempt
    */
-  private static List<UUID> closestToFailureFirst(List<UUID> executionOrderEarliestFirst) {
-    List<UUID> reversed = new ArrayList<>(executionOrderEarliestFirst);
-    Collections.reverse(reversed);
-    return reversed;
+  private SuiteRun runSuite(
+      String name, Set<UUID> off, TestFailureLogParser.@Nullable FailureMatch target)
+      throws IOException, InterruptedException {
+    String label = name + "-" + ++runCount;
+    // Later runs must not overwrite the results of this one; trials have no results to keep.
+    Path shmDir = shmRoot.resolve(target == null ? label : "trial");
+    resetShmDir(shmDir);
+    Path disabledFile = writeDisabledFile(sessionDir, label + "-disabled.txt", off);
+    // Without a test name, only the exit status tells whether the run failed.
+    TestFailureLogParser.FailureMatch stopAt =
+        target != null && target.testId().isPresent() ? target : null;
+
+    for (int attempt = 1; ; attempt++) {
+      Path log = sessionDir.resolve(label + (attempt > 1 ? "-attempt" + attempt : "") + ".log");
+      Map<String, Long> failureTimes = new ConcurrentHashMap<>();
+      Path workDir = freshCopy(projectRoot, "test-filter-" + label);
+      JavaRunner.RunResult result;
+      try {
+        result =
+            JavaRunner.runExternalScript(
+                script,
+                workDir,
+                "",
+                log,
+                timeoutMinutes,
+                staleCheckMinutes,
+                disabledFile,
+                shmDir,
+                stopAt,
+                m ->
+                    failureTimes.putIfAbsent(
+                        TestFailureLogParser.key(m), System.currentTimeMillis()));
+      } finally {
+        deleteTreeQuietly(workDir);
+      }
+      boolean failed = result != JavaRunner.RunResult.NORMAL || exitedNonZero(log);
+      SuiteRun run =
+          new SuiteRun(
+              log,
+              shmDir,
+              result,
+              failed ? 1 : 0,
+              TestFailureLogParser.failedTests(
+                  readIfExists(log), result == JavaRunner.RunResult.NORMAL && failed),
+              failureTimes);
+
+      boolean stale = result == JavaRunner.RunResult.STALE_KILLED;
+      if (!stale && result != JavaRunner.RunResult.HARD_TIMEOUT) return run;
+      if (stale) {
+        staleCheckMinutes =
+            Math.max(staleCheckMinutes, Math.min(staleCheckMinutes * 2, MAX_STALE_CHECK_MINUTES));
+      } else {
+        timeoutMinutes =
+            Math.max(timeoutMinutes, Math.min(timeoutMinutes * 2, limits.maxTimeoutMinutes()));
+      }
+      Optional<UUID> stuck = LogParser.readCurrentInvariantFromShm(shmDir);
+      if (stuck.isPresent()) {
+        disabled.add(stuck.get());
+        JavaRunner.disableInvariant(disabledFile, stuck.get());
+        report("Disabled " + stuck.get() + ", hangs");
+      }
+      LogParser.clearEvaluationMarkers(shmDir);
+      say(label + ": " + result + " in attempt " + attempt + " of " + MAX_ATTEMPTS);
+      if (attempt >= MAX_ATTEMPTS) return run;
+    }
   }
 
-  private static List<UUID> timedClosestToFailureFirst(List<LogParser.TimedInvariant> timed) {
-    List<UUID> ids = new ArrayList<>(timed.size());
-    for (int i = timed.size() - 1; i >= 0; i--) {
-      ids.add(timed.get(i).id());
-    }
-    return ids;
+  private static void say(String message) {
+    System.out.println("[DP-TEST-FILTER] " + message);
+  }
+
+  private void report(String message) {
+    say(message);
+    report.add(message);
   }
 
   /** Splits {@code list} into {@code n} contiguous, roughly-equal, non-empty chunks. */
@@ -988,113 +570,6 @@ public final class TestInvariantFilter {
 
       Files.write(file, lines, StandardCharsets.UTF_8);
     }
-  }
-
-  // =====================================================================================
-  // Real-time monitored execution (kill-on-detect)
-  // =====================================================================================
-
-  /** Outcome of a real-time monitored run: whether the target failure reproduced, and how. */
-  private static final class MonitorResult {
-    final boolean reproduced;
-    final int exitCode;
-    final Optional<TestFailureLogParser.FailureMatch> matched;
-    final JavaRunner.RunResult runResult;
-
-    MonitorResult(
-        boolean reproduced,
-        int exitCode,
-        Optional<TestFailureLogParser.FailureMatch> matched,
-        JavaRunner.RunResult runResult) {
-      this.reproduced = reproduced;
-      this.exitCode = exitCode;
-      this.matched = matched;
-      this.runResult = runResult;
-    }
-  }
-
-  /**
-   * Runs the external test runner via {@link JavaRunner#runExternalScript}, the exact same shared
-   * run path (and its existing stale/hang-detector + hard-timeout protection) used for the original
-   * run — with real-time failure detection layered on as an addition to that existing path, not a
-   * separate implementation. The instant a streamed line matches the <em>same</em> failure (see
-   * {@link TestFailureLogParser#isSameFailure}), the process is killed immediately — no need to
-   * wait for the rest of the suite.
-   *
-   * <p>Uses (and, on a stale-kill or hard-timeout, escalates) the shared {@link StaleBudget} — the
-   * same ever-increasing threshold strategy the main pipeline uses for its own first run, applied
-   * here across every trial rerun too, so a threshold that turns out to be too tight for this
-   * project's normal (non-hung) behavior only ever gets hit once before every later rerun benefits
-   * from the higher value.
-   *
-   * @param script external test runner script
-   * @param workDir working directory for execution
-   * @param runLog output log file
-   * @param shmDir shm directory for this run (already reset by the caller)
-   * @param target the failure being chased; a run "reproduces" only if the same failure recurs
-   * @param timeoutMinutes wall-clock timeout, identical to the original run's
-   * @param staleBudget shared, escalating stale-check threshold (read for this call, and escalated
-   *     in place if this call is stale-killed or hard-timed-out)
-   * @return whether the target failure reproduced, and the run's exit code
-   */
-  private static MonitorResult runMonitored(
-      Path script,
-      Path workDir,
-      Path runLog,
-      Path shmDir,
-      Path disabledFile,
-      TestFailureLogParser.FailureMatch target,
-      long timeoutMinutes,
-      StaleBudget staleBudget)
-      throws IOException, InterruptedException {
-
-    JavaRunner.RunResult result =
-        JavaRunner.runExternalScript(
-            script,
-            workDir,
-            "",
-            runLog,
-            timeoutMinutes,
-            staleBudget.minutes,
-            disabledFile,
-            shmDir,
-            target);
-
-    if (result == JavaRunner.RunResult.STALE_KILLED
-        || result == JavaRunner.RunResult.HARD_TIMEOUT) {
-      staleBudget.escalate();
-      System.out.println(
-          "[DP-TEST-FILTER] Stale threshold escalated to " + staleBudget.minutes + " min");
-    }
-
-    boolean reproduced = result == JavaRunner.RunResult.TEST_FAILURE_KILLED;
-    Optional<TestFailureLogParser.FailureMatch> matched = Optional.empty();
-
-    if (reproduced) {
-      // The kill was already confirmed line-by-line inside runExternalScript; re-derive the
-      // matched line from the log for logging/diagnostics purposes.
-      matched = TestFailureLogParser.firstFailure(readIfExists(runLog));
-    } else if (result == JavaRunner.RunResult.NORMAL) {
-      // Safety net: exited non-zero without the real-time path catching a matching line (e.g.
-      // buffering). Do one full-log scan before concluding it didn't reproduce.
-      String fullText = readIfExists(runLog);
-      Optional<TestFailureLogParser.FailureMatch> fallback =
-          TestFailureLogParser.firstFailure(fullText);
-      if (fallback.isPresent() && TestFailureLogParser.isSameFailure(target, fallback.get())) {
-        reproduced = true;
-        matched = fallback;
-      }
-    }
-
-    // runExternalScript doesn't return the child's raw exit code; recover pass/fail from the same
-    // marker it appends to the log whenever the exit code is non-zero (exitedNonZero() below),
-    // which every other exit-status check in this class already relies on.
-    int exit =
-        reproduced
-            ? -1
-            : (result == JavaRunner.RunResult.NORMAL && !exitedNonZero(runLog) ? 0 : -1);
-
-    return new MonitorResult(reproduced, exit, matched, result);
   }
 
   // =====================================================================================
@@ -1297,214 +772,6 @@ public final class TestInvariantFilter {
   }
 
   /**
-   * Outcome of a confirming rerun: exit status, any failure caught online, and the raw {@link
-   * JavaRunner.RunResult} — callers need the latter to tell a genuine pass/fail signal apart from
-   * an inconclusive stale-kill/timeout (which proves nothing about whether the target failure is
-   * gone).
-   */
-  private static final class ConfirmResult {
-    final int exit;
-    final Optional<TestFailureLogParser.FailureMatch> matched;
-    final JavaRunner.RunResult runResult;
-    final Path logPath;
-
-    ConfirmResult(
-        int exit,
-        Optional<TestFailureLogParser.FailureMatch> matched,
-        JavaRunner.RunResult runResult,
-        Path logPath) {
-      this.exit = exit;
-      this.matched = matched;
-      this.runResult = runResult;
-      this.logPath = logPath;
-    }
-  }
-
-  /**
-   * Executes an external test runner script via {@link JavaRunner#runExternalScript} — the same
-   * shared run path (with its stale/hang-detector + hard-timeout protection) used for every other
-   * run — watching online for <em>any</em> recognized test-failure signature (no specific target,
-   * since which failure — if any — will show up next isn't known in advance) so a subsequent
-   * failure is caught and the run killed the instant it appears, exactly like the very first run,
-   * rather than only discovered after this rerun finishes and its log is scanned. Used for the
-   * confirming reruns once a round's culprit set is already known.
-   *
-   * @param script executable test runner script
-   * @param workDir working directory for execution
-   * @param runLog output log file
-   * @param shmDir shm directory for this run (already created/reset by the caller)
-   * @param timeoutMinutes wall-clock timeout, identical to the original run's
-   * @param staleCheckMinutes stale/hang-detection threshold to use for this one call
-   * @return exit status (0 clean pass, -1 any non-normal outcome) and the failure caught online, if
-   *     any
-   * @throws IOException if execution fails
-   * @throws InterruptedException if execution is interrupted
-   */
-  private static ConfirmResult runExternalTestRunner(
-      Path script,
-      Path workDir,
-      Path runLog,
-      Path shmDir,
-      Path disabledFile,
-      long timeoutMinutes,
-      long staleCheckMinutes)
-      throws IOException, InterruptedException {
-
-    java.util.concurrent.atomic.AtomicReference<TestFailureLogParser.FailureMatch> matchedOut =
-        new java.util.concurrent.atomic.AtomicReference<>();
-
-    JavaRunner.RunResult result =
-        JavaRunner.runExternalScript(
-            script,
-            workDir,
-            "",
-            runLog,
-            timeoutMinutes,
-            staleCheckMinutes,
-            disabledFile,
-            shmDir,
-            null,
-            true,
-            matchedOut);
-
-    if (result == JavaRunner.RunResult.TEST_FAILURE_KILLED) {
-      return new ConfirmResult(-1, Optional.ofNullable(matchedOut.get()), result, runLog);
-    }
-    if (result != JavaRunner.RunResult.NORMAL) {
-      return new ConfirmResult(-1, Optional.empty(), result, runLog);
-    }
-    boolean failed = exitedNonZero(runLog);
-    return new ConfirmResult(
-        failed ? -1 : 0,
-        failed ? TestFailureLogParser.firstFailure(readIfExists(runLog)) : Optional.empty(),
-        result,
-        runLog);
-  }
-
-  /** How many times a confirming rerun that's inconclusive (stale/timeout) is retried. */
-  private static final int MAX_CONFIRM_STALE_RETRIES = 5;
-
-  /**
-   * Runs the round-{@code round} confirming rerun, retrying whenever the run is inconclusive —
-   * killed by the stale detector or hard timeout rather than by finishing (cleanly or with a
-   * recognized failure). An inconclusive kill proves nothing about whether the target failure is
-   * actually gone; some unrelated slow/looping test elsewhere in the suite can trip the stale
-   * detector at roughly the same point on every attempt. Silently treating that as "no failure
-   * found" would falsely declare the round done without ever having confirmed a clean run.
-   *
-   * <p>Uses (and, on every inconclusive attempt, escalates) the same shared {@link StaleBudget}
-   * passed down from {@link #run} — the identical ever-increasing-threshold strategy the main
-   * pipeline's own first run uses, so a threshold this environment turns out to need (e.g. because
-   * a clean compile/startup alone takes longer than the base threshold) is learned once — whether
-   * that happens during a ddmin trial or here — and every later rerun in this call, of either kind,
-   * benefits from it instead of repeating the same premature kill.
-   *
-   * @return the first conclusive result (a real pass, a real failure, or a failure caught online),
-   *     or — if every retry was also inconclusive — the last inconclusive result, with {@link
-   *     ConfirmResult#runResult} still {@code STALE_KILLED}/{@code HARD_TIMEOUT} so the caller can
-   *     tell the difference and must not treat it as a clean pass
-   */
-  private static ConfirmResult confirmRoundClean(
-      Path runnerScript,
-      Path injectedProjectRoot,
-      Path mainSrcRoot,
-      BlockIndex idx,
-      Set<UUID> disabledSoFar,
-      Path sessionDir,
-      Path shmDir,
-      int round,
-      long timeoutMinutes,
-      StaleBudget staleBudget)
-      throws IOException, InterruptedException {
-
-    for (int attempt = 1; ; attempt++) {
-      resetShmDir(shmDir);
-      Path roundLog =
-          sessionDir.resolve(
-              "daikonpp-test-filter-round"
-                  + round
-                  + "-confirm"
-                  + (attempt > 1 ? "-retry" + attempt : "")
-                  + ".log");
-      System.out.println(
-          "[DP-TEST-FILTER] Round "
-              + round
-              + ": confirming run (attempt "
-              + attempt
-              + "/"
-              + MAX_CONFIRM_STALE_RETRIES
-              + ", stale threshold "
-              + staleBudget.minutes
-              + " min), log -> "
-              + roundLog);
-
-      // Fresh copy per attempt — see testConfig() for why: a pristine copy of
-      // injectedProjectRoot's already-compiled classes (no cold recompile), but none of the
-      // incremental-build/test-result state that reusing one shared directory across every
-      // round/attempt in this call accumulates.
-      Path disabledFile =
-          writeDisabledFile(
-              sessionDir,
-              "daikonpp-disabled-round" + round + "-confirm" + attempt + ".txt",
-              disabledSoFar);
-      Path confirmWorkDir =
-          freshCopy(injectedProjectRoot, "test-filter-round" + round + "-confirm" + attempt);
-      ConfirmResult result;
-      try {
-        result =
-            runExternalTestRunner(
-                runnerScript,
-                confirmWorkDir,
-                roundLog,
-                shmDir,
-                disabledFile,
-                timeoutMinutes,
-                staleBudget.minutes);
-      } finally {
-        deleteTreeQuietly(confirmWorkDir);
-      }
-
-      boolean inconclusive =
-          result.runResult == JavaRunner.RunResult.STALE_KILLED
-              || result.runResult == JavaRunner.RunResult.HARD_TIMEOUT;
-
-      if (!inconclusive) {
-        return result;
-      }
-
-      staleBudget.escalate();
-      // disabledSoFar is the same shared set threaded through every trial/round in this call, so
-      // permanently disabling the stuck invariant here also excludes it from every later ddmin
-      // trial and round — not just this confirming rerun's own retries.
-      Optional<UUID> stuckId = disableStuckInvariant(shmDir, disabledFile, disabledSoFar);
-
-      if (attempt >= MAX_CONFIRM_STALE_RETRIES) {
-        System.out.println(
-            "[DP-TEST-FILTER] Round "
-                + round
-                + ": confirming run still inconclusive after "
-                + MAX_CONFIRM_STALE_RETRIES
-                + " attempts — giving up; the suite's clean/failing status could not be "
-                + "verified");
-        return result;
-      }
-
-      System.out.println(
-          "[DP-TEST-FILTER] Round "
-              + round
-              + ": confirming run inconclusive ("
-              + result.runResult
-              + ") — "
-              + (stuckId.isPresent()
-                  ? "disabled stuck invariant " + stuckId.get()
-                  : "an unrelated stale/hung test, not the target failure")
-              + "; retrying with stale threshold "
-              + staleBudget.minutes
-              + " min");
-    }
-  }
-
-  /**
    * Creates a new working copy from an existing snapshot.
    *
    * @param snapshot source snapshot
@@ -1647,65 +914,49 @@ public final class TestInvariantFilter {
     }
   }
 
-  /**
-   * Result of test-based invariant filtering.
-   *
-   * <p>Contains the final project state, removed invariants, and execution outcome.
-   */
+  /** Result of test-based invariant filtering. */
   public static final class Result {
-    public final Path snapshotProjectRoot;
     public final Path finalProjectRoot;
     public final Path finalMainSrcRoot;
     public final Path finalRunLog;
     public final Set<UUID> removedIds;
-    public final List<String> removedMethodBatches;
+    public final List<String> report;
     public final int finalExitCode;
+    public final @Nullable Path finalShmDir;
+    public final boolean incomplete;
+    public final List<Path> temporaryDirs;
 
     /**
-     * shm directory reflecting exactly the run {@link #finalRunLog} came from — {@code null} unless
-     * {@code finalRunLog} is a {@code confirmRoundClean} rerun's log, since {@code shmDir} is one
-     * directory continuously reset and reused by every trial and confirm attempt in one {@link
-     * #run} call; only right after a {@code confirmRoundClean} call do the two definitely
-     * correspond to the same run (e.g. a later round's sanity/ddmin trial can leave unrelated data
-     * in {@code shmDir} while {@code finalRunLog} still points at an earlier round's confirm log —
-     * see where {@code currentLogShmDir} is set in {@link #run}). A killed (stale/hard-timeout)
-     * final rerun never runs {@code DpRuntime}'s shutdown-hook log sidecar, so {@code finalRunLog}
-     * alone can under-report; this directory's {@code ex}/{@code fail} subdirectories are written
-     * to live, per invariant, as each one executes/falsifies, so they survive a SIGKILL and remain
-     * the more reliable source — same shm-first/log-fallback pattern {@code App} already uses for
-     * the initial run.
-     */
-    public final @org.checkerframework.checker.nullness.qual.Nullable Path finalShmDir;
-
-    /**
-     * @param snapshotProjectRoot initial snapshot of the injected project
-     * @param finalProjectRoot project after filtering
-     * @param finalMainSrcRoot final main source directory
-     * @param finalRunLog log from final test execution
-     * @param removedIds set of invariant IDs that were disabled
-     * @param removedMethodBatches human-readable descriptions of each disabled invariant and why
-     * @param finalExitCode exit code of final test run
-     * @param finalShmDir shm directory matching the final confirming rerun, or {@code null} if no
-     *     rerun happened
+     * @param finalProjectRoot copy of the project without the disabled invariants
+     * @param finalMainSrcRoot its main source directory
+     * @param finalRunLog log of the run that the final results come from
+     * @param removedIds invariants that were disabled
+     * @param report what was disabled or ignored, and why
+     * @param finalExitCode 0 if that run passed
+     * @param finalShmDir directory with the results of that run, or null if nothing was disabled
+     *     and the results of the initial run stand
+     * @param incomplete whether that run was stopped before its end
+     * @param temporaryDirs directories the caller may delete
      */
     Result(
-        Path snapshotProjectRoot,
         Path finalProjectRoot,
         Path finalMainSrcRoot,
         Path finalRunLog,
         Set<UUID> removedIds,
-        List<String> removedMethodBatches,
+        List<String> report,
         int finalExitCode,
-        @org.checkerframework.checker.nullness.qual.Nullable Path finalShmDir) {
-
-      this.snapshotProjectRoot = snapshotProjectRoot;
+        @Nullable Path finalShmDir,
+        boolean incomplete,
+        List<Path> temporaryDirs) {
       this.finalProjectRoot = finalProjectRoot;
       this.finalMainSrcRoot = finalMainSrcRoot;
       this.finalRunLog = finalRunLog;
-      this.removedIds = Set.copyOf(removedIds);
-      this.removedMethodBatches = List.copyOf(removedMethodBatches);
+      this.removedIds = removedIds;
+      this.report = report;
       this.finalExitCode = finalExitCode;
       this.finalShmDir = finalShmDir;
+      this.incomplete = incomplete;
+      this.temporaryDirs = temporaryDirs;
     }
   }
 }

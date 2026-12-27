@@ -1,8 +1,11 @@
 package edu.njit.jerse.oca.filter;
 
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import org.checkerframework.checker.nullness.qual.Nullable;
@@ -19,6 +22,8 @@ import org.checkerframework.checker.nullness.qual.Nullable;
  * <p>Recognized formats include (with representative example lines):
  *
  * <ul>
+ *   <li>Maven Surefire/Failsafe per-test line — {@code [ERROR] pkg.TestClass.method -- Time
+ *       elapsed: 0.01 s <<< FAILURE!}
  *   <li>Maven Surefire/Failsafe inline error — {@code [ERROR] Run 1: TestClass.testMethod:157
  *       expected: <100> but was: <99>}
  *   <li>Maven Surefire/Failsafe arrow-style error — {@code [ERROR] TestClass.testMethod:42 »
@@ -54,8 +59,31 @@ public final class TestFailureLogParser {
   /** A single matched failure line, with the format that recognized it. */
   public record FailureMatch(String format, int lineNumber, String line, Optional<String> testId) {}
 
+  /** The class named at the end of "Tests run: ... <<< FAILURE! -- in pkg.TestClass". */
+  private static final Pattern SUREFIRE_CLASS =
+      Pattern.compile("<<< (?:FAILURE|ERROR)!\\s+-+\\s+in\\s+(\\S+)");
+
+  /**
+   * The formats that name the failing test, most precise first. Build tools report one failure in
+   * several of them, so only the most precise ones of a run are used.
+   */
+  private static final List<Set<String>> PRECISION =
+      List.of(
+          Set.of("maven-surefire-test", "gradle-test-event", "testng-failed"),
+          Set.of("maven-surefire-inline", "maven-surefire-arrow"),
+          Set.of("surefire-summary-failures", "surefire-summary-errors"));
+
   private static final List<FailureFormat> FORMATS =
       List.of(
+          // Maven Surefire/Failsafe per-test line, in versions 3 and 2:
+          //   "[ERROR] pkg.TestClass.method -- Time elapsed: 0.01 s <<< FAILURE!"
+          //   "[ERROR] method(pkg.TestClass)  Time elapsed: 0.01 s  <<< ERROR!"
+          new FailureFormat(
+              "maven-surefire-test",
+              Pattern.compile(
+                  "^\\[ERROR]\\s+(?!Tests run:)\\S.*Time elapsed:.*<<< (?:FAILURE|ERROR)!"),
+              Pattern.compile("^\\[ERROR]\\s+(\\S.*?)\\s+(?:--\\s+)?Time elapsed:")),
+
           // Maven Surefire/Failsafe arrow style: "TestClass.testMethod:42 » SomeException ..."
           // (checked before the more general inline pattern below, since it's a strict subset)
           new FailureFormat(
@@ -73,7 +101,7 @@ public final class TestFailureLogParser {
           new FailureFormat(
               "gradle-test-event",
               Pattern.compile("^\\S+(?:\\.\\S+)*\\s*>\\s*\\S+.*\\bFAILED\\s*$"),
-              Pattern.compile("^(\\S+(?:\\.\\S+)*\\s*>\\s*\\S+)")),
+              Pattern.compile("^(.*\\S)\\s+FAILED\\s*$")),
 
           // JUnit5 console-launcher run summary: "[    1 tests failed      ]"
           new FailureFormat(
@@ -98,11 +126,11 @@ public final class TestFailureLogParser {
           new FailureFormat(
               "surefire-summary-failures",
               Pattern.compile("Tests run:\\s*\\d+,\\s*Failures:\\s*[1-9]\\d*"),
-              null),
+              SUREFIRE_CLASS),
           new FailureFormat(
               "surefire-summary-errors",
               Pattern.compile("Tests run:\\s*\\d+,\\s*Failures:\\s*\\d+,\\s*Errors:\\s*[1-9]\\d*"),
-              null),
+              SUREFIRE_CLASS),
 
           // Generic assertion/comparison exception mentions (JUnit3/4/5, Hamcrest, etc.)
           new FailureFormat(
@@ -167,6 +195,44 @@ public final class TestFailureLogParser {
       return a.testId().get().equals(b.testId().get());
     }
     return true;
+  }
+
+  /**
+   * Identifies the test that failed, or only the kind of failure if the line does not name a test.
+   *
+   * @param match a recognized failure line
+   * @return a key that is the same whenever the same test fails
+   */
+  public static String key(FailureMatch match) {
+    // Object identities in the names of parameterized tests differ between runs.
+    return match
+        .testId()
+        .map(id -> id.replaceAll("@[0-9a-f]+", "@"))
+        .orElse("<" + match.format() + ">");
+  }
+
+  /**
+   * Returns the tests that failed in a run.
+   *
+   * <p>A failure whose line does not name a test counts only if the run failed and no failing test
+   * was named: for example, a passing test may log an {@code AssertionError}.
+   *
+   * @param logText full text of a test-runner log
+   * @param exitedNonZero whether the runner reported a failure
+   * @return the first line of each failed test, by {@link #key}, in the order of the log
+   */
+  public static Map<String, FailureMatch> failedTests(String logText, boolean exitedNonZero) {
+    List<FailureMatch> all = findFailures(logText);
+    for (Set<String> formats : PRECISION) {
+      Map<String, FailureMatch> named = new LinkedHashMap<>();
+      for (FailureMatch m : all) {
+        if (m.testId().isPresent() && formats.contains(m.format())) named.putIfAbsent(key(m), m);
+      }
+      if (!named.isEmpty()) return named;
+    }
+    Map<String, FailureMatch> unnamed = new LinkedHashMap<>();
+    if (exitedNonZero && !all.isEmpty()) unnamed.put(key(all.get(0)), all.get(0));
+    return unnamed;
   }
 
   private static Optional<String> extractTestId(FailureFormat fmt, String line) {

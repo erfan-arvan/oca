@@ -32,7 +32,6 @@ import java.time.Instant;
 import java.util.*;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicLong;
-import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * Entry point for the Oca pipeline.
@@ -635,10 +634,11 @@ public final class App {
     final Path runLog;
     // Set in external-project mode; null in native mode.
     Path shmDir = null;
-    // Set when BASE_CFG.enableTestFilter() catches a recognized test failure live, as it streams
-    // from *any* run (including the very first one) — rather than discovering it only after that
-    // run finishes by scanning its completed log.
-    Optional<TestFailureLogParser.FailureMatch> onlineDetectedFailure = Optional.empty();
+    // For the test filter: when each failure of the last run was printed, and the limits that run
+    // needed.
+    final Map<String, Long> failureTimes = new java.util.concurrent.ConcurrentHashMap<>();
+    long lastTimeoutMinutes = JavaRunner.EXTERNAL_RUN_TIMEOUT_MINUTES;
+    long lastStaleCheckMinutes = BASE_CFG.staleCheckMinutes();
 
     if (execMode == ExecMode.EXTERNAL_PROJECT) {
       // Run from PROJECT ROOT so ./gradlew works
@@ -719,50 +719,23 @@ public final class App {
               "[DP] Archived run " + (runIteration - 1) + " log → " + archivedLog.getFileName());
         }
 
-        // With test filtering enabled, every run — including this very first one — is watched
-        // online for a recognized test-failure signature as its output streams, so a failure is
-        // caught (and the run killed) the instant it appears rather than only discovered after
-        // the run finishes and its completed log is scanned.
-        boolean watchForAnyFailure = BASE_CFG.enableTestFilter();
-        AtomicReference<TestFailureLogParser.FailureMatch> matchedFailureOut =
-            watchForAnyFailure ? new AtomicReference<>() : null;
-
+        failureTimes.clear();
+        lastTimeoutMinutes = currentTimeoutMinutes;
+        lastStaleCheckMinutes = currentStaleCheckMinutes;
         JavaRunner.RunResult result =
-            watchForAnyFailure
-                ? JavaRunner.runExternalScript(
-                    resolvedScript,
-                    workProjectRoot,
-                    fullRunCp,
-                    runLog,
-                    currentTimeoutMinutes,
-                    currentStaleCheckMinutes,
-                    disabledFile,
-                    shmDir,
-                    null,
-                    true,
-                    matchedFailureOut)
-                : JavaRunner.runExternalScript(
-                    resolvedScript,
-                    workProjectRoot,
-                    fullRunCp,
-                    runLog,
-                    currentTimeoutMinutes,
-                    currentStaleCheckMinutes,
-                    disabledFile,
-                    shmDir);
-
-        if (result == JavaRunner.RunResult.TEST_FAILURE_KILLED) {
-          onlineDetectedFailure =
-              matchedFailureOut == null
-                  ? Optional.empty()
-                  : Optional.ofNullable(matchedFailureOut.get());
-          System.out.println(
-              "[DP] Test failure detected online during run "
-                  + runIteration
-                  + " — stopping this run immediately: "
-                  + onlineDetectedFailure.map(TestFailureLogParser.FailureMatch::line).orElse("?"));
-          break;
-        }
+            JavaRunner.runExternalScript(
+                resolvedScript,
+                workProjectRoot,
+                fullRunCp,
+                runLog,
+                currentTimeoutMinutes,
+                currentStaleCheckMinutes,
+                disabledFile,
+                shmDir,
+                null,
+                m ->
+                    failureTimes.putIfAbsent(
+                        TestFailureLogParser.key(m), System.currentTimeMillis()));
 
         if (result == JavaRunner.RunResult.NORMAL) break;
 
@@ -1095,26 +1068,28 @@ public final class App {
               mainSrcRoot,
               cfg.registryPath(),
               runLog,
+              shmDir,
+              failureTimes,
               resolvedScript,
-              BASE_CFG.testFilterMethodBatchSize(),
-              JavaRunner.EXTERNAL_RUN_TIMEOUT_MINUTES,
-              BASE_CFG.staleCheckMinutes(),
-              onlineDetectedFailure,
-              shmDir);
+              disabledByStale,
+              new TestInvariantFilter.Limits(
+                  lastTimeoutMinutes,
+                  BASE_CFG.maxTimeoutMinutes(),
+                  lastStaleCheckMinutes,
+                  BASE_CFG.testFilterMaxRounds(),
+                  BASE_CFG.testFilterMaxTrials()));
 
       System.out.println(
-          ">>> TEST-FILTER: "
-              + filterResult.removedIds.size()
-              + " invariant(s) disabled due to test failures");
+          ">>> TEST-FILTER: " + filterResult.removedIds.size() + " invariant(s) disabled");
 
       System.out.println(">>> TEST-FILTER REMOVED IDS:");
       for (UUID id : filterResult.removedIds.stream().sorted().toList()) {
         System.out.println("  " + id);
       }
 
-      System.out.println(">>> TEST-FILTER REMOVAL REASONS (one per disabled invariant):");
-      for (String m : filterResult.removedMethodBatches) {
-        System.out.println("  " + m);
+      System.out.println(">>> TEST-FILTER REPORT:");
+      for (String line : filterResult.report) {
+        System.out.println("  " + line);
       }
 
       System.out.println(">>> TEST-FILTER FINAL PROJECT: " + filterResult.finalProjectRoot);
@@ -1175,10 +1150,10 @@ public final class App {
         writeInvariantMetrics(
             filteredHeldByMethod, heldInvariantProjectMethods, cfg.outcomesPath());
       }
-      if (onlineDetectedFailure.isPresent() && filterResult.finalExitCode != 0) {
+      if (filterResult.incomplete) {
         System.err.println(
-            ">>> WARNING: tests still fail after the test filter; the outcomes come from a run that"
-                + " was stopped at a failure and may be INCOMPLETE.");
+            ">>> WARNING: the last run of the test filter did not finish; its outcomes are"
+                + " INCOMPLETE.");
       }
 
       System.out.println(">>> TEST-FILTER FINAL TOTALS:");
@@ -1251,6 +1226,11 @@ public final class App {
               + " unreached="
               + filteredUnreachedCount
               + ")");
+      if (!BASE_CFG.keepWork()) {
+        for (Path dir : filterResult.temporaryDirs) {
+          if (Files.exists(dir)) deleteTree(dir);
+        }
+      }
       PhaseTimer.finish("Test-filter phase", testFilterPhaseStart);
     }
 

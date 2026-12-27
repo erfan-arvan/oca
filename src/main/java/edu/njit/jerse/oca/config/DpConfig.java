@@ -77,6 +77,8 @@ public final class DpConfig {
 
   private final boolean enableTestFilter;
   private final int testFilterMethodBatchSize;
+  private final int testFilterMaxRounds;
+  private final int testFilterMaxTrials;
 
   // ---- timeout recovery ----
   private final int staleCheckMinutes;
@@ -130,6 +132,8 @@ public final class DpConfig {
       String llmLocalModel,
       boolean enableTestFilter,
       int testFilterMethodBatchSize,
+      int testFilterMaxRounds,
+      int testFilterMaxTrials,
       int staleCheckMinutes,
       int maxTimeoutMinutes,
       HangRecovery.Fallback hangFallback,
@@ -175,6 +179,8 @@ public final class DpConfig {
     this.llmLocalModel = llmLocalModel;
     this.enableTestFilter = enableTestFilter;
     this.testFilterMethodBatchSize = testFilterMethodBatchSize;
+    this.testFilterMaxRounds = testFilterMaxRounds;
+    this.testFilterMaxTrials = testFilterMaxTrials;
     this.staleCheckMinutes = staleCheckMinutes;
     this.maxTimeoutMinutes = maxTimeoutMinutes;
     this.hangFallback = hangFallback;
@@ -350,6 +356,16 @@ public final class DpConfig {
 
   public int testFilterMethodBatchSize() {
     return testFilterMethodBatchSize;
+  }
+
+  /** how many times the test filter searches for and disables invariants (default 20) */
+  public int testFilterMaxRounds() {
+    return testFilterMaxRounds;
+  }
+
+  /** how many trials one search of the test filter may take (default 100) */
+  public int testFilterMaxTrials() {
+    return testFilterMaxTrials;
   }
 
   /** minutes without output after which an external run counts as hung (0 = disabled, default 1) */
@@ -673,6 +689,12 @@ public final class DpConfig {
     int testFilterMethodBatchSize =
         getInt("dp.testFilterMethodBatchSize", "DP_TEST_FILTER_METHOD_BATCH_SIZE", 1, env, file);
 
+    int testFilterMaxRounds =
+        Math.max(0, getInt("dp.testFilterMaxRounds", "DP_TEST_FILTER_MAX_ROUNDS", 20, env, file));
+
+    int testFilterMaxTrials =
+        Math.max(1, getInt("dp.testFilterMaxTrials", "DP_TEST_FILTER_MAX_TRIALS", 100, env, file));
+
     int staleCheckMinutes =
         Math.max(0, getInt("dp.staleCheckMinutes", "DP_STALE_CHECK_MINUTES", 1, env, file));
 
@@ -743,6 +765,8 @@ public final class DpConfig {
         llmLocalModel,
         enableTestFilter,
         testFilterMethodBatchSize,
+        testFilterMaxRounds,
+        testFilterMaxTrials,
         staleCheckMinutes,
         maxTimeoutMinutes,
         hangFallback,
@@ -982,6 +1006,8 @@ public final class DpConfig {
 
     System.out.println("enableTestFilter = " + enableTestFilter);
     System.out.println("testFilterMethodBatchSize = " + testFilterMethodBatchSize);
+    System.out.println("testFilterMaxRounds = " + testFilterMaxRounds);
+    System.out.println("testFilterMaxTrials = " + testFilterMaxTrials);
     System.out.println("staleCheckMinutes = " + staleCheckMinutes);
     System.out.println("maxTimeoutMinutes = " + maxTimeoutMinutes);
     System.out.println("hangFallback = " + hangFallback);
