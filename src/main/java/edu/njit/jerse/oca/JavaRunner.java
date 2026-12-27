@@ -767,10 +767,15 @@ public final class JavaRunner {
 
                 String line;
                 int lineNumber = 0;
+                int quietPolls = 0;
                 while (true) {
                   if (Thread.currentThread().isInterrupted()) break;
 
                   if (!r.ready()) {
+                    // ready() is false at the end of the output, too. Output printed just before
+                    // the exit may still arrive, so wait for one second without any.
+                    quietPolls = p.isAlive() ? 0 : quietPolls + 1;
+                    if (quietPolls > 20) break;
                     try {
                       Thread.sleep(50);
                     } catch (InterruptedException e) {
@@ -779,6 +784,7 @@ public final class JavaRunner {
                     continue;
                   }
 
+                  quietPolls = 0;
                   line = r.readLine();
                   if (line == null) break;
 
