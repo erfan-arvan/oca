@@ -1,0 +1,24 @@
+{
+  "invariants" : [ {
+    "expression" : "args != null",
+    "rationale" : "Method parameters are rarely null at main entry, especially for String[] args in the main method.",
+    "meta" : [ {
+      "key" : "category",
+      "value" : "nullness"
+    } ]
+  }, {
+    "expression" : "args.length >= 0",
+    "rationale" : "The length of an array is always non-negative in Java.",
+    "meta" : [ {
+      "key" : "category",
+      "value" : "array length"
+    } ]
+  }, {
+    "expression" : "args instanceof String[]",
+    "rationale" : "The parameter args is statically declared as String[], so this must always hold.",
+    "meta" : [ {
+      "key" : "category",
+      "value" : "type"
+    } ]
+  } ]
+}

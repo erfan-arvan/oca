@@ -1,0 +1,11 @@
+{
+  "invariants" : [ {
+    "expression" : "result == this.unitPrice",
+    "rationale" : "The method immediately returns the value of the field 'unitPrice'.",
+    "meta" : [ ]
+  }, {
+    "expression" : "result >= 0",
+    "rationale" : "Unit price is commonly non-negative in sales/order contexts.",
+    "meta" : [ ]
+  } ]
+}

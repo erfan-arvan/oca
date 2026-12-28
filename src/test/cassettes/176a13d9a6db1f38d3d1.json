@@ -1,0 +1,23 @@
+{
+  "invariants" : [ {
+    "expression" : "order != null",
+    "rationale" : "The method dereferences the order parameter, so it must not be null.",
+    "meta" : [ ]
+  }, {
+    "expression" : "order.getQuantity() >= 0",
+    "rationale" : "Order quantities are typically non-negative in commerce scenarios.",
+    "meta" : [ ]
+  }, {
+    "expression" : "order.getUnitPrice() >= 0.0",
+    "rationale" : "Unit price for products is generally non-negative.",
+    "meta" : [ ]
+  }, {
+    "expression" : "order.getQuantity() * order.getUnitPrice() >= 0.0",
+    "rationale" : "The computed price (quantity * unitPrice) should be non-negative if components are non-negative.",
+    "meta" : [ ]
+  }, {
+    "expression" : "order.getQuantity() == ((Integer)order.testExtra(order)).intValue()",
+    "rationale" : "If testExtra returns an Integer representation of quantity, their values may coincide.",
+    "meta" : [ ]
+  } ]
+}

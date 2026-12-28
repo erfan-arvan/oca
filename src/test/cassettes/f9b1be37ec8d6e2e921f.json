@@ -1,0 +1,11 @@
+{
+  "invariants" : [ {
+    "expression" : "args != null",
+    "rationale" : "The main method is always passed a non-null argument array by the Java runtime.",
+    "meta" : [ ]
+  }, {
+    "expression" : "args.length >= 0",
+    "rationale" : "The length of a Java array is always non-negative.",
+    "meta" : [ ]
+  } ]
+}

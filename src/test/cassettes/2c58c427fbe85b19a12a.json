@@ -1,0 +1,15 @@
+{
+  "invariants" : [ {
+    "expression" : "args != null",
+    "rationale" : "The args parameter provided to main is typically non-null, as provided by the JVM.",
+    "meta" : [ ]
+  }, {
+    "expression" : "args.length >= 0",
+    "rationale" : "Array length in Java is always non-negative.",
+    "meta" : [ ]
+  }, {
+    "expression" : "args.length == 0 || args[0] != null",
+    "rationale" : "If args has at least one element, the first element may be non-null.",
+    "meta" : [ ]
+  } ]
+}

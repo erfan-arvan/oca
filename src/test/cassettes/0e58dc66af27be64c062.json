@@ -1,0 +1,15 @@
+{
+  "invariants" : [ {
+    "expression" : "percent >= 0",
+    "rationale" : "The Javadoc states that percent is between 0 and 100, so percent is never negative.",
+    "meta" : [ ]
+  }, {
+    "expression" : "percent <= 100",
+    "rationale" : "The Javadoc specifies the discount percent is at most 100.",
+    "meta" : [ ]
+  }, {
+    "expression" : "price >= 0",
+    "rationale" : "The Javadoc states that price is never negative.",
+    "meta" : [ ]
+  } ]
+}

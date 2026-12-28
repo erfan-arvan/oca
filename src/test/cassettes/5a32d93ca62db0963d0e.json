@@ -1,0 +1,7 @@
+{
+  "invariants" : [ {
+    "expression" : "true",
+    "rationale" : "With no parameters, fields, or object state exposed at this program point, the only universally true invariant is 'true'. This simply represents the method's entry point without further constraints.",
+    "meta" : [ ]
+  } ]
+}

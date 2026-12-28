@@ -1,0 +1,23 @@
+{
+  "invariants" : [ {
+    "expression" : "(b == 0) == (result == Integer.MIN_VALUE)",
+    "rationale" : "If b is zero, the method returns Integer.MIN_VALUE; otherwise, it returns a/b.",
+    "meta" : [ ]
+  }, {
+    "expression" : "(b != 0) == (result == a / b)",
+    "rationale" : "If b is not zero, the result is a divided by b.",
+    "meta" : [ ]
+  }, {
+    "expression" : "b == 0 || result == a / b",
+    "rationale" : "If b is not zero, result must equal a divided by b; if b is zero, no constraint on the division.",
+    "meta" : [ ]
+  }, {
+    "expression" : "b != 0 || result == Integer.MIN_VALUE",
+    "rationale" : "If b is zero, result must be Integer.MIN_VALUE.",
+    "meta" : [ ]
+  }, {
+    "expression" : "result == Integer.MIN_VALUE || b != 0",
+    "rationale" : "If result is Integer.MIN_VALUE, then b must have been zero.",
+    "meta" : [ ]
+  } ]
+}

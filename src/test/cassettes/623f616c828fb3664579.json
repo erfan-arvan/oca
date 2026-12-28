@@ -1,0 +1,23 @@
+{
+  "invariants" : [ {
+    "expression" : "orders != null",
+    "rationale" : "If orders was null, the method returns early with 0.0. At exit, orders must not be null unless total is 0.0.",
+    "meta" : [ ]
+  }, {
+    "expression" : "(! (orders == null || orders.isEmpty())) || result == 0.0",
+    "rationale" : "If orders is null or empty, the method always returns 0.0; otherwise, result can be >0.",
+    "meta" : [ ]
+  }, {
+    "expression" : "result >= 0.0",
+    "rationale" : "The total is the sum of (possibly discounted) non-negative order prices, so must never be negative.",
+    "meta" : [ ]
+  }, {
+    "expression" : "orders == null || orders.isEmpty() || result > 0.0",
+    "rationale" : "If orders is not null and not empty, the sum of their processed prices (possibly discounted) should be strictly positive.",
+    "meta" : [ ]
+  }, {
+    "expression" : "orders != null && !orders.isEmpty() || result == 0.0",
+    "rationale" : "Reinforces that result zero is only possible if orders is null or empty.",
+    "meta" : [ ]
+  } ]
+}

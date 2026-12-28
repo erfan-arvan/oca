@@ -1,0 +1,11 @@
+{
+  "invariants" : [ {
+    "expression" : "quantity >= 0",
+    "rationale" : "Order quantities are often non-negative in business applications.",
+    "meta" : [ ]
+  }, {
+    "expression" : "unitPrice >= 0.0",
+    "rationale" : "Unit price for an order is typically non-negative.",
+    "meta" : [ ]
+  } ]
+}

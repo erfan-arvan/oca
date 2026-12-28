@@ -1,0 +1,23 @@
+{
+  "invariants" : [ {
+    "expression" : "result == order.getQuantity() * order.getUnitPrice()",
+    "rationale" : "Returns the computed price based on the order's quantity and unit price.",
+    "meta" : [ ]
+  }, {
+    "expression" : "order != null",
+    "rationale" : "Safety: the method assumes 'order' is not null since methods are called on it.",
+    "meta" : [ ]
+  }, {
+    "expression" : "order.getQuantity() >= 0",
+    "rationale" : "Quantities in a valid order should be non-negative.",
+    "meta" : [ ]
+  }, {
+    "expression" : "order.getUnitPrice() >= 0.0",
+    "rationale" : "Prices should not be negative for a valid order.",
+    "meta" : [ ]
+  }, {
+    "expression" : "result >= 0.0",
+    "rationale" : "The computed price should not be negative, given non-negative quantity and unit price.",
+    "meta" : [ ]
+  } ]
+}

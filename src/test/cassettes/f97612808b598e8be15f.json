@@ -1,0 +1,11 @@
+{
+  "invariants" : [ {
+    "expression" : "result == quantity",
+    "rationale" : "The method returns the value of 'quantity', so the returned result always equals the 'quantity' field.",
+    "meta" : [ ]
+  }, {
+    "expression" : "result >= 0",
+    "rationale" : "As a number of items in an order, 'quantity' is typically non-negative; the invariant reflects a reasonable property in this context given the field's likely domain.",
+    "meta" : [ ]
+  } ]
+}

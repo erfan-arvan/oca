@@ -1,0 +1,23 @@
+{
+  "invariants" : [ {
+    "expression" : "name != null",
+    "rationale" : "Method explicitly returns early if name == null, so in normal execution name is non-null.",
+    "meta" : [ ]
+  }, {
+    "expression" : "x + name.length() >= 0",
+    "rationale" : "The result of the method calculation x + name.length() may matter, for example, if only non-negative numbers are valid.",
+    "meta" : [ ]
+  }, {
+    "expression" : "name.length() >= 0",
+    "rationale" : "String.length() always returns a non-negative integer.",
+    "meta" : [ ]
+  }, {
+    "expression" : "x >= Integer.MIN_VALUE",
+    "rationale" : "x is an int and so must be in the range of Java integers.",
+    "meta" : [ ]
+  }, {
+    "expression" : "name.isEmpty() || name.length() > 0",
+    "rationale" : "A string is either empty or has a positive length.",
+    "meta" : [ ]
+  } ]
+}

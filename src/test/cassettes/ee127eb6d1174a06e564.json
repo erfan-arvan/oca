@@ -1,0 +1,17 @@
+{
+  "invariants" : [ {
+    "expression" : "args != null",
+    "rationale" : "Java's main method may be called with null or non-null args; checking for nullness is safe and typical.",
+    "meta" : [ {
+      "key" : "category",
+      "value" : "nullness"
+    } ]
+  }, {
+    "expression" : "args.length >= 0",
+    "rationale" : "An array's length in Java is always non-negative.",
+    "meta" : [ {
+      "key" : "category",
+      "value" : "array length"
+    } ]
+  } ]
+}

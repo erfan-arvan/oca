@@ -1,0 +1,11 @@
+{
+  "invariants" : [ {
+    "expression" : "args != null",
+    "rationale" : "args is provided by the JVM and should never be null, assuming standard execution.",
+    "meta" : [ ]
+  }, {
+    "expression" : "args.length >= 0",
+    "rationale" : "By Java array contract, length is always non-negative.",
+    "meta" : [ ]
+  } ]
+}

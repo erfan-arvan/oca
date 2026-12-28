@@ -1,0 +1,11 @@
+{
+  "invariants" : [ {
+    "expression" : "args != null",
+    "rationale" : "As per Java convention, the args parameter in main is generally non-null.",
+    "meta" : [ ]
+  }, {
+    "expression" : "true",
+    "rationale" : "This is the method exit for 'main'; no information about program state variables or side effects, so very limited invariants possible.",
+    "meta" : [ ]
+  } ]
+}

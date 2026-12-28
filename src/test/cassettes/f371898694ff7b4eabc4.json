@@ -1,0 +1,23 @@
+{
+  "invariants" : [ {
+    "expression" : "a != null",
+    "rationale" : "Input parameter a must be non-null for subsequent instanceof and method calls to be safe.",
+    "meta" : [ ]
+  }, {
+    "expression" : "b != null",
+    "rationale" : "Input parameter b must be non-null to perform method calls like b.doubleValue().",
+    "meta" : [ ]
+  }, {
+    "expression" : "a instanceof Number",
+    "rationale" : "Method logic relies on a being suitable for numeric operations, which implies a should be a Number.",
+    "meta" : [ ]
+  }, {
+    "expression" : "b instanceof Number",
+    "rationale" : "Method logic relies on b being suitable for numeric operations, which implies b should be a Number.",
+    "meta" : [ ]
+  }, {
+    "expression" : "a.getClass().equals(b.getClass())",
+    "rationale" : "Method logic expects both arguments to be of the same numeric type for instanceof checks and casting.",
+    "meta" : [ ]
+  } ]
+}

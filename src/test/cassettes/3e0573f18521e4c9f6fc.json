@@ -1,0 +1,23 @@
+{
+  "invariants" : [ {
+    "expression" : "orders != null",
+    "rationale" : "The method expects a list of orders, so a non-null orders list is important for correct operation.",
+    "meta" : [ ]
+  }, {
+    "expression" : "orders.stream().allMatch(o -> o != null)",
+    "rationale" : "Each order in the orders list should not be null, reflecting the for-loop's null check and validation logic.",
+    "meta" : [ ]
+  }, {
+    "expression" : "orders.stream().allMatch(o -> o == null || o.getQuantity() > 0)",
+    "rationale" : "If an order is not null, its quantity should be positive as checked inside the method.",
+    "meta" : [ ]
+  }, {
+    "expression" : "orders.stream().allMatch(o -> o == null || o.getUnitPrice() >= 0)",
+    "rationale" : "If an order is not null, its unit price should be non-negative as checked in the validation.",
+    "meta" : [ ]
+  }, {
+    "expression" : "orders.stream().noneMatch(o -> o != null && (o.getQuantity() <= 0 || o.getUnitPrice() < 0))",
+    "rationale" : "No valid (non-null) order should have invalid quantity or unit price according to the validation logic.",
+    "meta" : [ ]
+  } ]
+}

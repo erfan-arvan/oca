@@ -1,0 +1,11 @@
+{
+  "invariants" : [ {
+    "expression" : "args != null",
+    "rationale" : "'args' is the method parameter and should not be null when the program is run from the command line.",
+    "meta" : [ ]
+  }, {
+    "expression" : "args.length >= 0",
+    "rationale" : "length of any Java array is always non-negative.",
+    "meta" : [ ]
+  } ]
+}

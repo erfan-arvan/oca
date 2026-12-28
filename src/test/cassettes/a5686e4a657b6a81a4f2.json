@@ -1,0 +1,23 @@
+{
+  "invariants" : [ {
+    "expression" : "(b.doubleValue() == 0.0) == (result == null)",
+    "rationale" : "If the divisor is zero, the method returns null; otherwise, it returns a computed value.",
+    "meta" : [ ]
+  }, {
+    "expression" : "(result != null) == (b.doubleValue() != 0.0)",
+    "rationale" : "If result is not null, then denominator was not zero, and vice versa.",
+    "meta" : [ ]
+  }, {
+    "expression" : "!(a instanceof Integer) || (result == null || result instanceof Integer)",
+    "rationale" : "If a is Integer, then result is null (for b==0.0) or Integer (the computed quotient).",
+    "meta" : [ ]
+  }, {
+    "expression" : "!(a instanceof Double) || (result == null || result instanceof Double)",
+    "rationale" : "If a is Double, then result is null (for b==0.0) or Double (the computed quotient).",
+    "meta" : [ ]
+  }, {
+    "expression" : "(result == null) || ((a instanceof Integer) || (a instanceof Double))",
+    "rationale" : "If a return value is non-null, a must be either Integer or Double.",
+    "meta" : [ ]
+  } ]
+}

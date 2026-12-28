@@ -1,0 +1,15 @@
+{
+  "invariants" : [ {
+    "expression" : "orders != null",
+    "rationale" : "Many clients of processOrders are likely to avoid passing null; passing null returns 0.0 immediately, which may not be desired typically.",
+    "meta" : [ ]
+  }, {
+    "expression" : "orders == null || orders.size() >= 0",
+    "rationale" : "A List (or null) should always have size >= 0; this invariant reflects List API properties.",
+    "meta" : [ ]
+  }, {
+    "expression" : "orders == null || !orders.contains(null)",
+    "rationale" : "validateOrders likely expects orders (if not null) to contain only non-null Order objects.",
+    "meta" : [ ]
+  } ]
+}

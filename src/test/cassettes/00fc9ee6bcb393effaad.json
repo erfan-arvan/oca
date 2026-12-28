@@ -1,0 +1,23 @@
+{
+  "invariants" : [ {
+    "expression" : "result == price * 0.9",
+    "rationale" : "The method multiplies price by 0.9 (applying a 10% discount), so the result should reflect that.",
+    "meta" : [ ]
+  }, {
+    "expression" : "result <= price",
+    "rationale" : "Applying a 10% discount should yield a result less than or equal to the original price.",
+    "meta" : [ ]
+  }, {
+    "expression" : "result >= 0.0",
+    "rationale" : "Given that price is multiplied by a positive constant (0.9), assuming price is non-negative, the result should also be non-negative.",
+    "meta" : [ ]
+  }, {
+    "expression" : "price == 0.0 || result < price",
+    "rationale" : "Unless the price is zero, applying a 10% discount yields a strictly smaller result.",
+    "meta" : [ ]
+  }, {
+    "expression" : "result / price == 0.9",
+    "rationale" : "The discount operation reduces the price by a strict proportion, so the ratio should always be 0.9.",
+    "meta" : [ ]
+  } ]
+}

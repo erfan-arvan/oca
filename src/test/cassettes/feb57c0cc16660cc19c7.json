@@ -1,0 +1,23 @@
+{
+  "invariants" : [ {
+    "expression" : "b == 0 ? result == Integer.MIN_VALUE : result == a / b",
+    "rationale" : "Correctly characterizes the method: when b is 0, result is error sentinel; otherwise, result equals the integer division of a and b.",
+    "meta" : [ ]
+  }, {
+    "expression" : "!(b == 0) || result == Integer.MIN_VALUE",
+    "rationale" : "If b is 0, result must be Integer.MIN_VALUE.",
+    "meta" : [ ]
+  }, {
+    "expression" : "!(b != 0) || result == a / b",
+    "rationale" : "If b is not zero, result must be a divided by b.",
+    "meta" : [ ]
+  }, {
+    "expression" : "b == 0 || result * b <= a && result * b + Math.abs(b) > a",
+    "rationale" : "If b is not zero, result is the quotient. This uses the property of Java integer division truncating toward zero.",
+    "meta" : [ ]
+  }, {
+    "expression" : "result == Integer.MIN_VALUE || b != 0",
+    "rationale" : "If result is the sentinel value, b must be zero.",
+    "meta" : [ ]
+  } ]
+}

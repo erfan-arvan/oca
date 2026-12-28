@@ -1,0 +1,23 @@
+{
+  "invariants" : [ {
+    "expression" : "a != null",
+    "rationale" : "The parameter 'a' should not be null for most typical Order operations.",
+    "meta" : [ ]
+  }, {
+    "expression" : "a.getQuantity() >= 0",
+    "rationale" : "Order quantity is typically non-negative.",
+    "meta" : [ ]
+  }, {
+    "expression" : "a.getUnitPrice() >= 0.0",
+    "rationale" : "Unit price for an order should be non-negative.",
+    "meta" : [ ]
+  }, {
+    "expression" : "a.getQuantity() == a.quantity",
+    "rationale" : "The getQuantity() accessor should return the quantity field.",
+    "meta" : [ ]
+  }, {
+    "expression" : "a.getUnitPrice() == a.unitPrice",
+    "rationale" : "The getUnitPrice() accessor should return the unitPrice field.",
+    "meta" : [ ]
+  } ]
+}

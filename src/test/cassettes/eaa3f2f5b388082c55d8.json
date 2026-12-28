@@ -1,0 +1,15 @@
+{
+  "invariants" : [ {
+    "expression" : "args != null",
+    "rationale" : "The args parameter should not be null at method entry as it is provided by the Java runtime when the program starts.",
+    "meta" : [ ]
+  }, {
+    "expression" : "args.length >= 0",
+    "rationale" : "The length of an array is always greater than or equal to 0.",
+    "meta" : [ ]
+  }, {
+    "expression" : "java.util.Arrays.stream(args).allMatch(s -> s != null)",
+    "rationale" : "Each element of the args array provided by the system is typically non-null, as null arguments in the command line are not possible.",
+    "meta" : [ ]
+  } ]
+}

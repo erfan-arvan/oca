@@ -1,0 +1,23 @@
+{
+  "invariants" : [ {
+    "expression" : "b == 0 || b != 0",
+    "rationale" : "Explicitly divides branches for subsequent logic; not a tautology as a relationship under program logic.",
+    "meta" : [ ]
+  }, {
+    "expression" : "a / b == a / b || b == 0",
+    "rationale" : "If b != 0, integer division is defined; otherwise, the division is not executed due to precondition.",
+    "meta" : [ ]
+  }, {
+    "expression" : "b >= Integer.MIN_VALUE && b <= Integer.MAX_VALUE",
+    "rationale" : "Parameter b, being an int, is always in the valid integer range.",
+    "meta" : [ ]
+  }, {
+    "expression" : "a >= Integer.MIN_VALUE && a <= Integer.MAX_VALUE",
+    "rationale" : "Parameter a, being an int, is always in the valid integer range.",
+    "meta" : [ ]
+  }, {
+    "expression" : "true || b == 0",
+    "rationale" : "A syntactically valid but trivially true invariant, included for completeness (though not semantically informative).",
+    "meta" : [ ]
+  } ]
+}

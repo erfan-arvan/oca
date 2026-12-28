@@ -1,0 +1,11 @@
+{
+  "invariants" : [ {
+    "expression" : "args != null",
+    "rationale" : "The Java main method is always invoked with a non-null args array, per language specification.",
+    "meta" : [ ]
+  }, {
+    "expression" : "args.length >= 0",
+    "rationale" : "The length of a Java array is always non-negative.",
+    "meta" : [ ]
+  } ]
+}

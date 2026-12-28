@@ -1,0 +1,23 @@
+{
+  "invariants" : [ {
+    "expression" : "orders != null",
+    "rationale" : "The method would throw a NullPointerException on orders if it were null, so it must be non-null at exit.",
+    "meta" : [ ]
+  }, {
+    "expression" : "orders.stream().allMatch(o -> o != null)",
+    "rationale" : "The method throws for any null order, so all elements must be non-null when the method returns.",
+    "meta" : [ ]
+  }, {
+    "expression" : "orders.stream().allMatch(o -> o.getQuantity() > 0)",
+    "rationale" : "The method throws if any order has quantity <= 0, so all must have quantity > 0.",
+    "meta" : [ ]
+  }, {
+    "expression" : "orders.stream().allMatch(o -> o.getUnitPrice() >= 0)",
+    "rationale" : "The method throws for any order with a negative unit price, so all must have unitPrice >= 0.",
+    "meta" : [ ]
+  }, {
+    "expression" : "orders.stream().noneMatch(o -> o.getQuantity() <= 0 || o.getUnitPrice() < 0)",
+    "rationale" : "No order remains in the list with an invalid quantity or negative unit price at method exit.",
+    "meta" : [ ]
+  } ]
+}

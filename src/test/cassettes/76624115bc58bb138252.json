@@ -1,0 +1,23 @@
+{
+  "invariants" : [ {
+    "expression" : "result == price - price * percent / 100",
+    "rationale" : "The result is always computed using this formula according to the implementation.",
+    "meta" : [ ]
+  }, {
+    "expression" : "result <= price",
+    "rationale" : "A discount cannot increase the price; the result will not exceed the original price.",
+    "meta" : [ ]
+  }, {
+    "expression" : "percent == 0 || result < price",
+    "rationale" : "If a discount is applied (percent > 0), the discounted price will be strictly less than the original price.",
+    "meta" : [ ]
+  }, {
+    "expression" : "percent == 100 || result > 0 || price == 0",
+    "rationale" : "If the percent is not 100, and price is not 0, the result remains positive due to flooring in integer division.",
+    "meta" : [ ]
+  }, {
+    "expression" : "price >= 0",
+    "rationale" : "As per the specification, the price parameter is never negative.",
+    "meta" : [ ]
+  } ]
+}

@@ -1,0 +1,15 @@
+{
+  "invariants" : [ {
+    "expression" : "price >= 0",
+    "rationale" : "Prices are typically non-negative in commerce scenarios.",
+    "meta" : [ ]
+  }, {
+    "expression" : "price == price",
+    "rationale" : "Sanity check to ensure price is not NaN (though tautological, in Java, comparison with NaN returns false).",
+    "meta" : [ ]
+  }, {
+    "expression" : "Double.isFinite(price)",
+    "rationale" : "Ensures that the price value is a finite double, preventing infinities.",
+    "meta" : [ ]
+  } ]
+}
